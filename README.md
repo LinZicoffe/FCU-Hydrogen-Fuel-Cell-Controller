@@ -176,6 +176,14 @@ dotnet publish "FCU 氢燃料电池控/FCU 氢燃料电池控.csproj" -c Release
 
 ## 更新日志
 
+### 2026-11-11（V2.0.0 双安装包发布）
+
+- 版本 1.9.5 → **2.0.0**（csproj Version/FileVersion/AssemblyVersion 与双 iss 同步），产出标准包与众赢普惠 OEM 包（win-x64 自包含）：
+  - `Output\FCU氢燃料电池控制器_v2.0.0.exe`（51.6 MB，MD5 `e24bf48d4f3c0934ccd4ce62529962a1`）
+  - `Output\FCU氢燃料电池控制器_v2.0.0_众赢普惠.exe`（51.6 MB，MD5 `0bd74de4ed5ae4108d0da1581765ade2`）
+- 自 V1.9.5 收录：PR #2 控制应答归属与拉载配方保存修复；软件进入 Bootloader 升级适配（0x12/0x92，配套待测固件 bootloader-test-20261030-01）；升级链路完整性修复（固化后强制全镜像读回校验 / XCP 超时 SYNCH 屏障 / AA55 应答槽事务过滤+地址核对）。
+- 验证：Debug 构建 0 警告 0 错误；离线回归 PASS 434 项；OEM 三处公司名已还原零残留（两包 DLL MD5 不同确认品牌差异生效）。**真机板测 12 项仍待验证**（软件进入批次 §7 共 7 项 + 完整性修复批次 §5 共 5 项）；软件进入 Bootloader 需配套待测版固件，旧固件仍走断电窗口/SWD 路径。
+
 ### 2026-11-11（升级链路完整性修复）
 
 > 分支 `fix/upgrade-integrity-audit`（基于 master `13e2ac3`；2026-11-11 按东哥指示合并 master 并推送远程，
