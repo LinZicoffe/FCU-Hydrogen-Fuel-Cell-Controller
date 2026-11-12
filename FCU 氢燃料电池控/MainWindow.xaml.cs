@@ -186,6 +186,7 @@ namespace FCU_氢燃料电池控
             // ==================== MVVM初始化 ====================
             _viewModel = new MainViewModel();
             DataContext = _viewModel;
+            InitializeDcdcCurrentOffsetAid();   /* [偏差验证辅助] DCDC 电流显示侧修正 (仅显示不下发) */
             
             // 连接ViewModel的SerialPortManager到协议处理
             var serialPortManager = _viewModel.GetSerialPortManager();

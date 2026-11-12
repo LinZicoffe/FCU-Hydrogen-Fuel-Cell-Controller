@@ -2,6 +2,7 @@
 using System.Windows.Media;
 using FCU_氢燃料电池控.Helpers;
 using FCU_氢燃料电池控.Protocol;
+using FCU_氢燃料电池控.ViewModels;
 
 namespace FCU_氢燃料电池控
 {
@@ -13,6 +14,51 @@ namespace FCU_氢燃料电池控
         private string? _stackInfoError;
         private string? _loadStatusError;
         private long StackDataStaleAfterMs => Math.Max(3000, (long)(_pollingTimer?.Interval.TotalMilliseconds ?? 500) * 3);
+
+        /* ================ [偏差验证辅助] DCDC 电流显示侧修正 (2026-11-12, 仅显示不下发) ================
+         * 现场现象: 输出电流显示较实测小 0.1A; 输入电流 DAC 1A 实测 1.4A、显示 1.1~1.2A。
+         * 本辅助用于逐板核对偏差一致性: 原始值显示不动, 修正后 = 原始 + 输入偏差。
+         * 触发: VM 两个电流属性 PropertyChanged(0x87 刷新/断线 "--") 与偏差输入框 TextChanged。 */
+
+        /// <summary>初始化偏差验证辅助: 订阅 VM 电流属性变更与偏差输入, 并刷新一次初始值。</summary>
+        private void InitializeDcdcCurrentOffsetAid()
+        {
+            _viewModel!.PropertyChanged += (s, e) =>
+            {
+                if (e.PropertyName is nameof(MainViewModel.DCDCInputCurrent) or
+                    nameof(MainViewModel.DCDCOutputCurrent))
+                {
+                    UpdateDcdcCurrentOffsetAid();
+                }
+            };
+            tbx_DCDCInputCurrentOffset.TextChanged += (_, _) => UpdateDcdcCurrentOffsetAid();
+            tbx_DCDCOutputCurrentOffset.TextChanged += (_, _) => UpdateDcdcCurrentOffsetAid();
+            UpdateDcdcCurrentOffsetAid();
+        }
+
+        private void UpdateDcdcCurrentOffsetAid()
+        {
+            tbk_DCDCInputCurrentAdjusted.Text =
+                ApplyCurrentOffsetDisplay(_viewModel!.DCDCInputCurrent, tbx_DCDCInputCurrentOffset.Text);
+            tbk_DCDCOutputCurrentAdjusted.Text =
+                ApplyCurrentOffsetDisplay(_viewModel!.DCDCOutputCurrent, tbx_DCDCOutputCurrentOffset.Text);
+        }
+
+        /// <summary>修正后 = 原始 + 偏差 (F1 显示, 与原始值口径一致)。原始不可解析 ("--"/断线) → 修正后同步 "--";
+        /// 偏差输入为空或非法 → 按 0 处理 (原始值照常透出)。</summary>
+        private static string ApplyCurrentOffsetDisplay(string original, string offsetText)
+        {
+            if (!TryParseDisplayNumber(original, out double originalValue))
+                return "--";
+            double offset = TryParseDisplayNumber(offsetText, out double parsedOffset) ? parsedOffset : 0;
+            return (originalValue + offset).ToString("F1");
+        }
+
+        private static bool TryParseDisplayNumber(string text, out double value) =>
+            double.TryParse(text, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out value) ||
+            double.TryParse(text, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.CurrentCulture, out value);
 
         private bool IsCurrentTelemetry(byte[] frame, int epoch) =>
             epoch == _monitoringEpoch && _isSerialOpen && !_blUpgradeMode && !_upgradePrecheckMode &&

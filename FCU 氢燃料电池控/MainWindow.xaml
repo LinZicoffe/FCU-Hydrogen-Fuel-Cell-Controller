@@ -1680,13 +1680,29 @@
                                         <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding DCDCInputVoltage}" Style="{StaticResource TextBlockDisplayStyle}" FontWeight="SemiBold"/>
 
                                         <Label Grid.Row="6" Grid.Column="0" Content="DCDC输入电流 (A):" Style="{StaticResource LabelStyle}" Margin="4"/>
-                                        <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding DCDCInputCurrent}" Style="{StaticResource TextBlockDisplayStyle}" FontWeight="SemiBold"/>
+                                        <!-- [偏差验证辅助] 仅上位机显示: 原始值不动, 修正后 = 原始 + 输入偏差, 不下发设备 -->
+                                        <StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal">
+                                            <TextBlock Text="{Binding DCDCInputCurrent}" Style="{StaticResource TextBlockDisplayStyle}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            <TextBlock Text="偏差:" VerticalAlignment="Center" Margin="8,0,2,0"/>
+                                            <TextBox x:Name="tbx_DCDCInputCurrentOffset" Text="0" Width="52" VerticalAlignment="Center"
+                                                     ToolTip="可输入正负电流偏差(A)：修正后 = 原始 + 偏差（仅显示辅助验证板间偏差一致性，不下发设备）"/>
+                                            <TextBlock Text="修正后:" VerticalAlignment="Center" Margin="6,0,2,0"/>
+                                            <TextBlock x:Name="tbk_DCDCInputCurrentAdjusted" Text="--" Style="{StaticResource TextBlockDisplayStyle}" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#1976D2"/>
+                                        </StackPanel>
 
                                         <Label Grid.Row="7" Grid.Column="0" Content="DCDC输出电压 (V):" Style="{StaticResource LabelStyle}" Margin="4"/>
                                         <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding DCDCOutputVoltage}" Style="{StaticResource TextBlockDisplayStyle}" FontWeight="SemiBold"/>
 
                                         <Label Grid.Row="8" Grid.Column="0" Content="DCDC输出电流 (A):" Style="{StaticResource LabelStyle}" Margin="4"/>
-                                        <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding DCDCOutputCurrent}" Style="{StaticResource TextBlockDisplayStyle}" FontWeight="SemiBold"/>
+                                        <!-- [偏差验证辅助] 仅上位机显示: 原始值不动, 修正后 = 原始 + 输入偏差, 不下发设备 -->
+                                        <StackPanel Grid.Row="8" Grid.Column="1" Orientation="Horizontal">
+                                            <TextBlock Text="{Binding DCDCOutputCurrent}" Style="{StaticResource TextBlockDisplayStyle}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                            <TextBlock Text="偏差:" VerticalAlignment="Center" Margin="8,0,2,0"/>
+                                            <TextBox x:Name="tbx_DCDCOutputCurrentOffset" Text="0" Width="52" VerticalAlignment="Center"
+                                                     ToolTip="可输入正负电流偏差(A)：修正后 = 原始 + 偏差（仅显示辅助验证板间偏差一致性，不下发设备）"/>
+                                            <TextBlock Text="修正后:" VerticalAlignment="Center" Margin="6,0,2,0"/>
+                                            <TextBlock x:Name="tbk_DCDCOutputCurrentAdjusted" Text="--" Style="{StaticResource TextBlockDisplayStyle}" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#1976D2"/>
+                                        </StackPanel>
 
                                         <Label Grid.Row="9" Grid.Column="0" Content="风扇1实际转速 (RPM):" Style="{StaticResource LabelStyle}" Margin="4"/>
                                         <TextBlock Grid.Row="9" Grid.Column="1" Text="{Binding FanSpeed}" Style="{StaticResource TextBlockDisplayStyle}" FontWeight="SemiBold"/>
