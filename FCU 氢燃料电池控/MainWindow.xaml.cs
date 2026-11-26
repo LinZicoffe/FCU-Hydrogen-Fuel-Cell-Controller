@@ -214,6 +214,7 @@ namespace FCU_氢燃料电池控
             // 轮询定时器初始化（保留）
             InitializePollingTimer();
             InitializeSocResponseTimeoutTimer();
+            LoadSharedResponseWindow();
             InitializeFanManualResponseTimeoutTimer();
             InitializeLoadManualResponseTimeoutTimer();
 
@@ -818,6 +819,11 @@ namespace FCU_氢燃料电池控
 
         private void StartFanManualResponseTimeout()
         {
+            if (_fanManualResponseTimeoutTimer != null)
+            {
+                _fanManualResponseTimeoutTimer.Interval = TimeSpan.FromMilliseconds(ProtocolConstants.SharedResponseWindowMs);
+            }
+
             _fanManualResponseTimeoutTimer?.Stop();
             _fanManualResponseTimeoutTimer?.Start();
         }

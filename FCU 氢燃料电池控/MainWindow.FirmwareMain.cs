@@ -23,7 +23,8 @@ namespace FCU_氢燃料电池控
         private byte _bmsExchangeAddress;
         private int _bmsExchangeGeneration;
         private StandbyPeriodSession? _standbyPeriod;
-        private long _lastSharedSetAt = -ProtocolConstants.SharedResponseWindowMs - 1;
+        // 字段初始化早于配置读入。用允许的最大窗口，避免读入较大窗口后，开机最初几秒把发送门禁误判为仍在等待。
+        private long _lastSharedSetAt = -ProtocolConstants.SharedResponseWindowMaxMs - 1;
         private bool DirectBmsMode => chk_DirectBmsMode.IsChecked == true;
 
         private void CancelBmsTakeover()
