@@ -35,6 +35,13 @@ namespace FCU_氢燃料电池控.Protocol
         /// </summary>
         public const int MIN_FRAME_LENGTH = 7;
 
+        /// <summary>
+        /// 普通 AA55 应答等待，以及结果未知后的迟到应答隔离窗口（毫秒）。
+        /// 查询、参数写入确认、待机周期、输入拉载标定、手动风扇确认和共享设置门禁共用。
+        /// 会话超时由固件主定时器（250ms）轮询判断，实际观察到的超时不早于本值。
+        /// </summary>
+        public const int SharedResponseWindowMs = 200;
+
         #endregion
 
         #region 功能码定义

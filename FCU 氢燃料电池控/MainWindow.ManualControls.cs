@@ -23,7 +23,7 @@ namespace FCU_氢燃料电池控
                 _ordinaryQueries?.IsBusy == true || _ordinaryQueries?.MayHaveLateReply == true ||
                 _bmsCache?.Waiting == true || _bmsService?.IsBusy == true || _bmsBusExchangeInProgress ||
                 _bmsReturnInFlight || _pendingSocWrite != null || _pendingSocReadDeviceAddress.HasValue ||
-                _pendingSecondMosWrite != null || _diagProbePending || Environment.TickCount64 - _lastSharedSetAt < 3000)
+                _pendingSecondMosWrite != null || _diagProbePending || Environment.TickCount64 - _lastSharedSetAt < ProtocolConstants.SharedResponseWindowMs)
             {
                 HC.Growl.Warning("其他指令正在等待确认或迟到应答尚未排空，请稍候再发送手动控制");
                 return false;
@@ -63,7 +63,7 @@ namespace FCU_氢燃料电池控
 
         private void EndManualControlUnknown()
         {
-            _manualControlQuietUntil = Environment.TickCount64 + 3000;
+            _manualControlQuietUntil = Environment.TickCount64 + ProtocolConstants.SharedResponseWindowMs;
             _manualControlRequest = null;
             _pendingFanManualEnable = null;
             _pendingLoadManualCmd = null;

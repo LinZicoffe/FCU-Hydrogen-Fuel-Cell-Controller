@@ -36,7 +36,7 @@ internal static class StandbyChecks
         session.Read(1);
         Program.Check(session.Receive(ProtocolHandler.BuildRequestFrame(1, 0x8A, new byte[] { 9, 2, 0 })) &&
             !session.IsBusy && session.Status.Contains("不支持"), "old firmware empty0902 response");
-        session.Read(1); now += 2999; session.Tick(); Program.Check(session.IsBusy, "before timeout");
+        session.Read(1); now += ProtocolConstants.SharedResponseWindowMs - 1; session.Tick(); Program.Check(session.IsBusy, "before timeout");
         now++; session.Tick(); Program.Check(!session.IsBusy && session.Status.Contains("结果未知"), "timeout releases lease, result unknown");
         Program.Check(!session.Receive(Readback(10)), "idle ignores late readback");
         session.Write(1, 10); int epoch = session.Epoch;
@@ -46,7 +46,7 @@ internal static class StandbyChecks
             session.Blocks(ProtocolHandler.BuildRequestFrame(1, 4, new byte[] { 5, 4, 0x15, 0, 50 })) &&
             !session.Blocks(FirmwareMainProtocol.ReadBmsCache(1)), "cancelled standby write guards shared82 but permits diagnostic reads");
         now += 3000;
-        Program.Check(!session.MayHaveLateAck, "standby late ACK window expires after three seconds");
+        Program.Check(!session.MayHaveLateAck, "standby late ACK window expires after the response window");
         foreach (ushort seconds in new ushort[] { 1, 65535 })
         {
             session.Write(1, seconds); session.Receive(Ack(1, 0)); session.Receive(Readback(seconds));

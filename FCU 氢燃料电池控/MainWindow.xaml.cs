@@ -91,8 +91,7 @@ namespace FCU_氢燃料电池控
         // 风扇手动运行控制(0x0F)：记录最近一次待确认命令，成功响应后再更新界面状态。
         private bool? _pendingFanManualEnable;
         private byte _pendingFanManualDuty;
-        /// <summary>0x8F 风扇手动控制响应超时（秒）。旧固件无 0x0F 分支时静默丢帧，需明确反馈而非永远“等待确认”。</summary>
-        private const int FanManualResponseTimeoutSeconds = 3;
+        /// <summary>0x8F 风扇手动控制响应超时。旧固件无 0x0F 分支时静默丢帧，需明确反馈而非永远“等待确认”。</summary>
         private DispatcherTimer? _fanManualResponseTimeoutTimer;
         /// <summary>本次连接内是否已从设备回读过压力参数；未读先写会整帧覆盖全部8项，需确认。</summary>
         private bool _pressureParamsLoadedFromDevice;
@@ -812,7 +811,7 @@ namespace FCU_氢燃料电池控
         {
             _fanManualResponseTimeoutTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromSeconds(FanManualResponseTimeoutSeconds)
+                Interval = TimeSpan.FromMilliseconds(ProtocolConstants.SharedResponseWindowMs)
             };
             _fanManualResponseTimeoutTimer.Tick += FanManualResponseTimeoutTimer_Tick;
         }
@@ -5514,7 +5513,7 @@ namespace FCU_氢燃料电池控
                         _owner.ManualControlBusy || _owner.ManualControlQuiet ||
                         _owner._pendingSocWrite != null || _owner._pendingSocReadDeviceAddress.HasValue ||
                         _owner._pendingSecondMosWrite != null || _owner._diagProbePending || _owner._pendingFanManualEnable.HasValue ||
-                        Environment.TickCount64 - _owner._lastSharedSetAt < 3000) return false;
+                        Environment.TickCount64 - _owner._lastSharedSetAt < ProtocolConstants.SharedResponseWindowMs) return false;
                     _owner._upgradePrecheckMode = true;
                     _owner._pollingTimer?.Stop();
                     _owner._bmsService?.StopPolling();

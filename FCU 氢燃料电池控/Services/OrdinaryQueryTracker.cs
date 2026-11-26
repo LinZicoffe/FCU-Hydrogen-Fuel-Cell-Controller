@@ -58,15 +58,15 @@ namespace FCU_氢燃料电池控.Services
             bool expired = false;
             foreach (var item in _pending.ToArray())
             {
-                if (_clock() - item.Value >= 3000 && _pending.TryRemove(item.Key, out _)) expired = true;
+                if (_clock() - item.Value >= ProtocolConstants.SharedResponseWindowMs && _pending.TryRemove(item.Key, out _)) expired = true;
             }
-            if (expired) Interlocked.Exchange(ref _quietUntil, _clock() + 3000);
+            if (expired) Interlocked.Exchange(ref _quietUntil, _clock() + ProtocolConstants.SharedResponseWindowMs);
             return expired;
         }
 
         public void Reset()
         {
-            if (IsBusy) Interlocked.Exchange(ref _quietUntil, _clock() + 3000);
+            if (IsBusy) Interlocked.Exchange(ref _quietUntil, _clock() + ProtocolConstants.SharedResponseWindowMs);
             _pending.Clear();
         }
     }

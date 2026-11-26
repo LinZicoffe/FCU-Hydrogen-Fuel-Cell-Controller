@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Threading;
 using FCU_氢燃料电池控.Helpers;
 using FCU_氢燃料电池控.Models;
+using FCU_氢燃料电池控.Protocol;
 using FCU_氢燃料电池控.Services;
 using HC = HandyControl.Controls;
 
@@ -22,7 +23,7 @@ namespace FCU_氢燃料电池控
         private byte _bmsExchangeAddress;
         private int _bmsExchangeGeneration;
         private StandbyPeriodSession? _standbyPeriod;
-        private long _lastSharedSetAt = -3001;
+        private long _lastSharedSetAt = -ProtocolConstants.SharedResponseWindowMs - 1;
         private bool DirectBmsMode => chk_DirectBmsMode.IsChecked == true;
 
         private void CancelBmsTakeover()
@@ -131,7 +132,7 @@ namespace FCU_氢燃料电池控
                 _bmsService?.IsBusy == true || _bmsBusExchangeInProgress || _bmsReturnInFlight ||
                 ManualControlBusy || ManualControlQuiet || _pendingSocWrite != null ||
                 _pendingSocReadDeviceAddress.HasValue || _pendingFanManualEnable.HasValue || _pendingSecondMosWrite != null ||
-                Environment.TickCount64 - _lastSharedSetAt < 3000)
+                Environment.TickCount64 - _lastSharedSetAt < ProtocolConstants.SharedResponseWindowMs)
             { ReportStandbyError("其他指令正在等待响应，请稍候再操作待机周期"); return; }
             if (!SerialPortHelper.TryParseDeviceAddress(GetDeviceAddress(), out byte address, showError: false))
             { ReportStandbyError("FCU设备地址无效"); return; }

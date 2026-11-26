@@ -176,6 +176,15 @@ dotnet publish "FCU 氢燃料电池控/FCU 氢燃料电池控.csproj" -c Release
 
 ## 更新日志
 
+### 2026-11-26
+
+*V1*：
+
+- 优化改进：普通 AA55 应答等待和结果未知后的迟到应答隔离由 3 秒改为 200ms，查询、参数写入确认、待机周期、输入拉载标定、手动风扇确认和共享设置门禁共用 `SharedResponseWindowMs`
+- 配置变更：版本 2.0.1 → **2.0.2**（csproj Version/FileVersion/AssemblyVersion 与 `setup.iss`、`setup_众赢普惠.iss` 同步）
+- 新增功能：产出众赢普惠 OEM 安装包 `Output\FCU氢燃料电池控制器_v2.0.2_众赢普惠.exe`（54,145,765 字节，MD5 `f5760ebc953198a4331721e0e0d27cb1`，win-x64 自包含）；正式版安装包未编
+- 验证：Debug 构建 0 警告 0 错误；离线回归 PASS 434 项；OEM 发布目录 474 个 exe/dll 不含「瑞达」，源码三处公司名已还原
+
 ### 2026-11-12（V2.0.1 双安装包发布）
 
 - 版本 2.0.0 → **2.0.1**（csproj 与双 iss 同步），产出标准包与众赢普惠 OEM 包（win-x64 自包含），收录电流偏差验证辅助批次（见同日上方条目）：

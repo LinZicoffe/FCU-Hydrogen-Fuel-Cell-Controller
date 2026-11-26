@@ -106,9 +106,9 @@ internal static class ParameterWriteChecks
             "UID read also drains before parameter writes");
         byte[] stack = ProtocolHandler.BuildRequestFrame(1, 7, Array.Empty<byte>());
         byte[] read = ProtocolHandler.BuildRequestFrame(1, 10, new byte[] { 5, 1, 0 });
-        queries.Sent(stack); queries.Sent(read); now = 400;
+        queries.Sent(stack); queries.Sent(read); now = ProtocolConstants.SharedResponseWindowMs - 1;
         Program.Check(queries.IsBusy && queries.Blocks(stack) && queries.Blocks(read) && !queries.Expire(),
-            "350ms silence cannot complete unanswered stack/config queries");
+            "silence inside the response window cannot expire unanswered stack/config queries");
         queries.Receive(ProtocolHandler.BuildRequestFrame(2, 0x87, new byte[26]));
         Program.Check(queries.Blocks(stack), "another address cannot release pending stack query");
         queries.Receive(ProtocolHandler.BuildRequestFrame(1, 0x87, new byte[26]));

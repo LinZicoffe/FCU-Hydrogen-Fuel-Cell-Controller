@@ -124,7 +124,7 @@ namespace FCU_氢燃料电池控.Services
 
         public void Tick()
         {
-            if (IsBusy && _clock() - _started >= 3000)
+            if (IsBusy && _clock() - _started >= ProtocolConstants.SharedResponseWindowMs)
                 Finish("待机周期响应超时，设备结果未知；请检查固件支持并重新读取核对", unknown: true);
         }
 
@@ -139,7 +139,7 @@ namespace FCU_氢燃料电池控.Services
 
         private void Finish(string message, bool unknown = false)
         {
-            if (unknown && _phase is Phase.Writing or Phase.Verifying) _quietUntil = _clock() + 3000;
+            if (unknown && _phase is Phase.Writing or Phase.Verifying) _quietUntil = _clock() + ProtocolConstants.SharedResponseWindowMs;
             _phase = Phase.Idle;
             Status = message;
         }

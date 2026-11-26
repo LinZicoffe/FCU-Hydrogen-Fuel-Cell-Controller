@@ -1,6 +1,7 @@
 using System;
 using System.Windows.Media;
 using FCU_氢燃料电池控.Helpers;
+using FCU_氢燃料电池控.Protocol;
 using FCU_氢燃料电池控.Services;
 using HC = HandyControl.Controls;
 
@@ -16,7 +17,7 @@ namespace FCU_氢燃料电池控
             _standbyPeriod?.MayHaveLateAck != true && _currentCalibration?.MayHaveLateAck != true &&
             _ordinaryQueries?.IsBusy != true && _ordinaryQueries?.MayHaveLateReply != true &&
             _bmsService?.IsBusy != true && Environment.TickCount64 - _lastParameterReadAt >= 350 &&
-            Environment.TickCount64 - _lastSharedSetAt >= 3000 && !ManualControlBusy && !ManualControlQuiet;
+            Environment.TickCount64 - _lastSharedSetAt >= ProtocolConstants.SharedResponseWindowMs && !ManualControlBusy && !ManualControlQuiet;
 
         private bool BeginParameterWrite(byte function, byte[] data, string name)
         {
