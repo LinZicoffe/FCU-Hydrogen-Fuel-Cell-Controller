@@ -314,7 +314,7 @@
                                       FontSize="10"/>
                             </Grid>
 
-                            <Grid Margin="0,0,0,10">
+                            <Grid Margin="0,0,0,6">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="90"/>
                                     <ColumnDefinition Width="*"/>
@@ -329,6 +329,38 @@
                                      VerticalContentAlignment="Center"
                                      Padding="5,0,0,0"/>
                             </Grid>
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="90"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="6"/>
+                                    <ColumnDefinition Width="56"/>
+                                </Grid.ColumnDefinitions>
+                                <Label Grid.Column="0" Content="应答窗口(ms):" Style="{StaticResource LabelStyle}" FontSize="10"/>
+                                <TextBox Grid.Column="1"
+                                     Name="txt_ResponseWindowMs"
+                                     Text="200"
+                                     Height="32"
+                                     FontFamily="Microsoft YaHei UI, Segoe UI, Tahoma, sans-serif"
+                                     FontSize="12"
+                                     VerticalContentAlignment="Center"
+                                     Padding="5,0,0,0"
+                                     ToolTip="查询、参数写入确认、待机周期、输入拉载标定、手动风扇确认和共享设置门禁使用本窗口。"/>
+                                <Button Grid.Column="3"
+                                    Name="btn_ApplyResponseWindow"
+                                    Content="应用"
+                                    Click="Btn_ApplyResponseWindow_Click"
+                                    Style="{StaticResource StandardButtonStyle}"
+                                    Height="32"
+                                    Padding="0"
+                                    FontSize="12"/>
+                            </Grid>
+                            <TextBlock Text="默认 200，允许 50～5000。查询和写入按 250ms 节拍检查，提示可能稍晚；风扇手动确认按本值计时。窗口结束后，迟到的旧应答可能被下一条指令认走。监控变旧、拉载手动、SOC、升级超时不使用本项。"
+                                   FontSize="10"
+                                   Foreground="#757575"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8"/>
 
                             <Grid Margin="0,0,0,0">
                                 <Grid.ColumnDefinitions>

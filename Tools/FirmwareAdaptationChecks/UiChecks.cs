@@ -36,6 +36,10 @@ internal static class UiChecks
 
     public static void Run(string? renderDirectory = null)
     {
+        string savedResponseWindowPath = ResponseWindowSettings.StoragePath;
+        string responseWindowDir = Path.Combine(Path.GetTempPath(), "fcu-rw-ui-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(responseWindowDir);
+        ResponseWindowSettings.StoragePath = Path.Combine(responseWindowDir, "shared-response-window.json");
         var app = new App(); app.InitializeComponent();
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var window = new MainWindow("离线回归");
@@ -47,6 +51,7 @@ internal static class UiChecks
         var mode = (CheckBox)window.FindName("chk_DirectBmsMode");
         try
         {
+            CheckResponseWindowOption(window);
             Program.Check(mode.IsChecked != true && serial.Sent.Count == 0, "default cache UI sends no takeover");
             mode.IsChecked = true; // 离线选择，不触发实际串口。
             Port("COM1"); Set(window, "_isSerialOpen", true);
@@ -304,7 +309,33 @@ internal static class UiChecks
             Set(window, "_isSerialOpen", false);
             window.Close();
             app.Shutdown();
+            ResponseWindowSettings.StoragePath = savedResponseWindowPath;
+            ProtocolConstants.TrySetSharedResponseWindowMs(ProtocolConstants.SharedResponseWindowDefaultMs);
+            try { Directory.Delete(responseWindowDir, true); } catch (IOException) { }
         }
+    }
+
+    private static void CheckResponseWindowOption(MainWindow window)
+    {
+        var box = (TextBox)window.FindName("txt_ResponseWindowMs");
+        Program.Check(box.Text == "200" && ProtocolConstants.SharedResponseWindowMs == 200, "response window UI starts at 200");
+        long lastSharedSetAt = (long)Get(window, "_lastSharedSetAt")!;
+        Program.Check(lastSharedSetAt == -ProtocolConstants.SharedResponseWindowMaxMs - 1,
+            "startup shared-set gate is initialized with the maximum window");
+        box.Text = "49";
+        Call(window, "Btn_ApplyResponseWindow_Click", box, new RoutedEventArgs());
+        Program.Check(ProtocolConstants.SharedResponseWindowMs == 200 && box.Text == "200", "response window UI rejects 49");
+        box.Text = "800";
+        Call(window, "Btn_ApplyResponseWindow_Click", box, new RoutedEventArgs());
+        Program.Check(ProtocolConstants.SharedResponseWindowMs == 800 && box.Text == "800" &&
+            File.ReadAllText(ResponseWindowSettings.StoragePath).Contains("800"), "response window UI applies and saves 800");
+        var fanTimer = (DispatcherTimer)Get(window, "_fanManualResponseTimeoutTimer")!;
+        Call(window, "StartFanManualResponseTimeout");
+        Program.Check(fanTimer.Interval == TimeSpan.FromMilliseconds(800), "fan confirm timer takes the applied window");
+        Call(window, "StopFanManualResponseTimeout");
+        box.Text = "200";
+        Call(window, "Btn_ApplyResponseWindow_Click", box, new RoutedEventArgs());
+        Program.Check(ProtocolConstants.SharedResponseWindowMs == 200, "response window UI restores 200");
     }
 
     private static void CheckCalibrationCurrent(MainWindow window, MainViewModel vm)

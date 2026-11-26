@@ -64,7 +64,7 @@ internal static class CalibrationChecks
         session.Read(1); var invalidData = H("0302007FC0000000000000");
         session.Receive(ProtocolHandler.BuildRequestFrame(1, 0x8A, invalidData));
         Program.Check(session.Status.Contains("非法") && session.Actual == null, "0302 nonfinite readback rejected");
-        session.Read(1); now = 2999; session.Tick(); Program.Check(session.IsBusy, "0302 before timeout");
+        session.Read(1); now = ProtocolConstants.SharedResponseWindowMs - 1; session.Tick(); Program.Check(session.IsBusy, "0302 before timeout");
         now++; session.Tick(); Program.Check(!session.IsBusy && session.Status.Contains("结果未知"), "0302 timeout releases lease");
         Program.Check(!session.Receive(back), "0302 idle late frame ignored");
         session.Read(1); int epoch = session.Epoch; session.Reset();

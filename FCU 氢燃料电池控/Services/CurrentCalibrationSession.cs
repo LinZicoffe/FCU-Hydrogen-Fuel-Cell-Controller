@@ -111,18 +111,18 @@ namespace FCU_氢燃料电池控.Services
 
         public void Tick()
         {
-            if (IsBusy && _clock() - _started >= 3000) Finish("输入拉载标定响应超时，设备结果未知；请重新读取核对", unknown: true);
+            if (IsBusy && _clock() - _started >= ProtocolConstants.SharedResponseWindowMs) Finish("输入拉载标定响应超时，设备结果未知；请重新读取核对", unknown: true);
         }
         public void Reset()
         {
             Epoch++;
-            if (_phase is Phase.Writing or Phase.Verifying) _quietUntil = _clock() + 3000;
+            if (_phase is Phase.Writing or Phase.Verifying) _quietUntil = _clock() + ProtocolConstants.SharedResponseWindowMs;
             Status = IsBusy ? "连接、目标或操作模式改变，标定操作中断，设备结果未知；请重新读取" : "尚未读取当前设备输入拉载标定";
             _phase = Phase.Idle; Actual = null; Verified = false;
         }
         private void Finish(string message, bool unknown = false)
         {
-            if (unknown && _phase is Phase.Writing or Phase.Verifying) _quietUntil = _clock() + 3000;
+            if (unknown && _phase is Phase.Writing or Phase.Verifying) _quietUntil = _clock() + ProtocolConstants.SharedResponseWindowMs;
             _phase = Phase.Idle;
             Status = message;
         }

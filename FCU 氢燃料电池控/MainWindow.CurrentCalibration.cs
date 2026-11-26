@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows;
 using FCU_氢燃料电池控.Helpers;
 using FCU_氢燃料电池控.Models;
+using FCU_氢燃料电池控.Protocol;
 using FCU_氢燃料电池控.Services;
 
 namespace FCU_氢燃料电池控
@@ -24,7 +25,7 @@ namespace FCU_氢燃料电池控
                 _awaitingStackInfo || _bmsService?.IsBusy == true || _bmsBusExchangeInProgress || _bmsReturnInFlight ||
                 ManualControlBusy || ManualControlQuiet || _pendingSocWrite != null ||
                 _pendingSocReadDeviceAddress.HasValue || _pendingFanManualEnable.HasValue || _pendingSecondMosWrite != null ||
-                _diagProbePending || Environment.TickCount64 - _lastSharedSetAt < 3000)
+                _diagProbePending || Environment.TickCount64 - _lastSharedSetAt < ProtocolConstants.SharedResponseWindowMs)
             { Reject("其他指令正在等待响应，请稍候再操作输入拉载标定"); return; }
             if (!SerialPortHelper.TryParseDeviceAddress(GetDeviceAddress(), out byte address, showError: false))
             { Reject("FCU设备地址无效"); return; }

@@ -35,6 +35,41 @@ namespace FCU_氢燃料电池控.Protocol
         /// </summary>
         public const int MIN_FRAME_LENGTH = 7;
 
+        /// <summary>共享应答窗口默认值（毫秒）。未保存过配置时使用。</summary>
+        public const int SharedResponseWindowDefaultMs = 200;
+
+        /// <summary>共享应答窗口下限（毫秒）。再短时，9600bps 上的正常应答也容易被判超时。</summary>
+        public const int SharedResponseWindowMinMs = 50;
+
+        /// <summary>共享应答窗口上限（毫秒）。不超过未改动的 5 秒排空/拉载手动/SOC 超时。</summary>
+        public const int SharedResponseWindowMaxMs = 5000;
+
+        private static volatile int _sharedResponseWindowMs = SharedResponseWindowDefaultMs;
+
+        /// <summary>
+        /// 普通 AA55 应答等待，以及结果未知后的迟到应答隔离窗口（毫秒）。
+        /// 查询、参数写入确认、待机周期、输入拉载标定、手动风扇确认和共享设置门禁共用。
+        /// 监控变旧、拉载手动、SOC 的 5 秒超时和升级应答的 2 秒超时不读本值。
+        /// 查询和写入由固件主定时器（250ms）轮询判断，界面上观察到的超时不早于本值；
+        /// 风扇手动确认在发出时取本值，由独立定时器计时。
+        /// 由界面经 <see cref="TrySetSharedResponseWindowMs"/> 修改，<c>ResponseWindowSettings</c> 负责本机保存。
+        /// </summary>
+        public static int SharedResponseWindowMs => _sharedResponseWindowMs;
+
+        /// <summary>
+        /// 把共享应答窗口改成 <paramref name="milliseconds"/>。超出 50～5000 时保持原值并返回 false。
+        /// </summary>
+        public static bool TrySetSharedResponseWindowMs(int milliseconds)
+        {
+            if (milliseconds < SharedResponseWindowMinMs || milliseconds > SharedResponseWindowMaxMs)
+            {
+                return false;
+            }
+
+            _sharedResponseWindowMs = milliseconds;
+            return true;
+        }
+
         #endregion
 
         #region 功能码定义

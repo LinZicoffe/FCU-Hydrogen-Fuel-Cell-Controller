@@ -14,6 +14,7 @@ internal static class Program
     {
         try
         {
+            ResponseWindowChecks.Run();
             ProtocolChecks();
             CacheSessionChecks();
             StandbyChecks.Run();

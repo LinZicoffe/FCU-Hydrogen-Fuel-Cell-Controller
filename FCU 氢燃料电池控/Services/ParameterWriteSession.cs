@@ -121,7 +121,7 @@ namespace FCU_氢燃料电池控.Services
         public void Tick()
         {
             if (!IsBusy) return;
-            if (_clock() - _started >= (_phase == Phase.Draining ? 5000 : 3000))
+            if (_clock() - _started >= (_phase == Phase.Draining ? 5000 : ProtocolConstants.SharedResponseWindowMs))
             {
                 bool sent = _phase != Phase.Draining;
                 Finish(sent ? $"{_request!.Name}：响应超时，写入结果未确认；请读取核对"
@@ -153,7 +153,7 @@ namespace FCU_氢燃料电池控.Services
 
         private void Finish(string message, bool unknown = false)
         {
-            if (unknown) _quietUntil = _clock() + 3000;
+            if (unknown) _quietUntil = _clock() + ProtocolConstants.SharedResponseWindowMs;
             _phase = Phase.Idle;
             Status = message;
         }
