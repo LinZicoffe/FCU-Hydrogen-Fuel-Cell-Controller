@@ -178,6 +178,10 @@ dotnet publish "FCU 氢燃料电池控/FCU 氢燃料电池控.csproj" -c Release
 
 ### 2026-11-26
 
+*V4*：
+
+- 文档更新：已将 `master` 推送到 `origin`（`https://github.com/LinZicoffe/FCU-Hydrogen-Fuel-Cell-Controller.git`）。本次连同此前未推送的提交一并上传，包括 V2.0.0、V2.0.1、电流偏差验证辅助，以及应答窗口 200ms、可改选项和 V2.0.3
+
 *V3*：
 
 - 文档更新：按指示将 `feature/response-window-200ms` 合并到 master（`10237c7`）。包含应答窗口由 3 秒改为 200ms（`21d4a8d`），以及串口设置可改 50～5000ms、版本 2.0.3 众赢普惠安装包（`5f7830b`）。功能说明见同日 V2、V1。未推送远程
