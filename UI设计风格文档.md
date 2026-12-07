@@ -48,6 +48,7 @@ LightColor     #BBDEFB  // 浅蓝色 - 用于背景高亮
 ```csharp
 SuccessColor   #4CAF50  // 成功绿 - 启动、打开、成功状态
 WarningColor   #FF9800  // 警告橙 - 暂停、清空操作
+WarningTextColor #E65100 // 警告深橙 - 浅橙底(#FFF3E0)上的提示文字，与 WarningColor 边框配对
 DangerColor    #F44336  // 危险红 - 停止、关闭、删除操作
 ```
 

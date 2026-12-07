@@ -36,7 +36,8 @@ namespace FCU_氢燃料电池控
                     !float.TryParse(tbx_CurrentCalibrationB.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float b) ||
                     !float.IsFinite(k) || k <= 0 || !float.IsFinite(b))
                 { Reject("k须为有限正数，b须为有限数（单位A）；请用小数点输入，支持科学计数法"); return; }
-                values = new CurrentCalibration(k, b);
+                // 界面按实际电流填写；1.5mΩ 模式下 b 须换算成下位机线上口径后再写入（k 不变）。
+                values = InputShuntScale.ToWire(new CurrentCalibration(k, b));
             }
             // 标定期间暂停周期Modbus任务；底层租约同时拦截其他普通发送。
             _bmsService?.StopPolling();
@@ -68,8 +69,10 @@ namespace FCU_氢燃料电池控
             if (_currentCalibration.Receive(frame) && _currentCalibration.Actual is { } values)
             {
                 // G9保证float32回读后再写不会因显示精度降低而改变系数。
-                tbx_CurrentCalibrationK.Text = values.K.ToString("G9", CultureInfo.InvariantCulture);
-                tbx_CurrentCalibrationB.Text = values.B.ToString("G9", CultureInfo.InvariantCulture);
+                // 1.5mΩ 模式下下位机的 b 是线上口径，还原为界面实际电流口径后显示；经本机写入的 b 再写回仍是同一个线上值。
+                var display = InputShuntScale.FromWire(values);
+                tbx_CurrentCalibrationK.Text = display.K.ToString("G9", CultureInfo.InvariantCulture);
+                tbx_CurrentCalibrationB.Text = display.B.ToString("G9", CultureInfo.InvariantCulture);
             }
             RenderCurrentCalibration();
         }

@@ -215,6 +215,7 @@ namespace FCU_氢燃料电池控
             InitializePollingTimer();
             InitializeSocResponseTimeoutTimer();
             LoadSharedResponseWindow();
+            LoadInputShuntMode();
             InitializeFanManualResponseTimeoutTimer();
             InitializeLoadManualResponseTimeoutTimer();
 
@@ -2097,18 +2098,21 @@ namespace FCU_氢燃料电池控
                 // 下位机 fcu_protocol_set_load_control() 的校验范围，发送前先本地拦截。
                 // 锁定系数 1..1000 (0.001~1.000)：固件已恢复系数参与锁定计算
                 // (feat/restore-load-lock-coefficient, fcu_control.c 最大功率时序设定电流×系数/1000)
+                // 界面电流为实际电流(A)，量程随采样电阻规格变化；入帧前转为下位机线上数值。
                 if (!TryParseScaledRange(tbx_LoadPeakCurrent, "峰值电流",
-                        10m, 1, LoadMaxCurrent0P1A, "A", out ushort peakCurrent) ||
+                        10m, 1, InputShuntScale.MaxSetCurrent0P1A, "A", out ushort actualPeakCurrent) ||
                     !TryParseScaledRange(tbx_LoadLockFactor, "锁定系数",
                         1000m, 1, 1000, "", out ushort lockFactor) ||
                     !TryParseScaledRange(tbx_LoadMinVoltage, "最低电压",
                         10m, 1, ushort.MaxValue, "V", out ushort minVoltage) ||
                     !TryParseScaledRange(tbx_LoadCurrentStep, "电流步长",
-                        10m, 1, ushort.MaxValue, "A", out ushort currentStep))
+                        10m, 1, ushort.MaxValue, "A", out ushort actualCurrentStep))
                 {
                     return;
                 }
 
+                ushort peakCurrent = InputShuntScale.ToWire0P1A(actualPeakCurrent);
+                ushort currentStep = InputShuntScale.ToWire0P1A(actualCurrentStep);
                 byte lockFlag = (byte)(chk_LoadLockFlag.IsChecked == true ? 1 : 0);
 
                 byte[] data = new byte[11];
@@ -2303,11 +2307,6 @@ namespace FCU_氢燃料电池控
         #region 参数前端校验
 
         /// <summary>
-        /// 拉载电流上限（0.1A），对应下位机 FCU_DCDC_MAX_CURRENT_0P1A = 500（50.0A）
-        /// </summary>
-        private const ushort LoadMaxCurrent0P1A = 500;
-
-        /// <summary>
         /// 解析文本框并做范围校验，非法时抛 ArgumentException。
         /// 供 SetParameter() 的 dataBuilder 委托使用——那里已有统一的 try-catch 展示错误信息。
         /// </summary>
@@ -2464,15 +2463,16 @@ namespace FCU_氢燃料电池控
         }
 
         /// <summary>
-        /// 校验并解析拉载时序（支持尾部空行）。下位机对时序表整帧校验（电流 1~500、时间 ≥1，条数 ≤64），
+        /// 校验并解析拉载时序（支持尾部空行）。下位机对时序表整帧校验（线上电流 1~500、时间 ≥1，条数 ≤64），
         /// 任一步非法会导致整张表都不生效，因此这里逐步校验并指明出错的时序编号。
         /// 规则：仅允许"尾部连续空行"（第 15 条留空/为 0 → 按 14 条发送，对齐固件 V1.2 默认 14 条时序表）；
         /// 中间空行（前一行有值、后一行也有值）拒绝——固件时序表不支持空洞。
+        /// 界面电流为实际电流(A)，量程随采样电阻规格变化；返回的 currents 已转为下位机线上数值。
         /// </summary>
         /// <param name="currentBoxes">时序电流文本框（15 个）</param>
         /// <param name="timeBoxes">时序时间文本框（15 个）</param>
         /// <param name="count">实际有效时序条数（尾部空行不计）</param>
-        /// <param name="currents">解析出的电流数组（0.1A，仅前 count 个有效）</param>
+        /// <param name="currents">解析出的电流数组（下位机线上 0.1A，已按采样电阻规格换算，仅前 count 个有效）</param>
         /// <param name="times">解析出的时间数组（0.01s，仅前 count 个有效）</param>
         /// <returns>全部校验通过返回 true</returns>
         private static bool TryParseLoadSequences(TextBox[] currentBoxes, TextBox[] timeBoxes,
@@ -2513,10 +2513,11 @@ namespace FCU_氢燃料电池控
                 }
 
                 if (!TryParseScaledRange(currentBoxes[i], $"时序{i + 1}电流",
-                        10m, 1, LoadMaxCurrent0P1A, "A", out currents[i]))
+                        10m, 1, InputShuntScale.MaxSetCurrent0P1A, "A", out ushort actualCurrent))
                 {
                     return false;
                 }
+                currents[i] = InputShuntScale.ToWire0P1A(actualCurrent);
 
                 if (!TryParseScaledRange(timeBoxes[i], $"时序{i + 1}时间",
                         100m, 1, ushort.MaxValue, "s", out times[i]))
@@ -2694,13 +2695,15 @@ namespace FCU_氢燃料电池控
             try
             {
                 if (!TryParseScaledRange(tbx_TargetCurrent, "目标电流",
-                        10m, 1, LoadMaxCurrent0P1A, "A", out ushort current))
+                        10m, 1, InputShuntScale.MaxSetCurrent0P1A, "A", out ushort actualCurrent))
                 {
                     return;
                 }
+                // 界面为实际电流，入帧前转为下位机线上数值；状态栏回显界面值。
+                ushort current = InputShuntScale.ToWire0P1A(actualCurrent);
                 byte[] paramData = new byte[] { (byte)(current >> 8), (byte)(current & 0xFF) };
                 if (SendLoadControlCommand(ProtocolConstants.LOAD_CMD_SET_CURRENT, paramData))
-                    UpdateStatus($"已发送设置目标电流{(current / 10.0):F1}A指令");
+                    UpdateStatus($"已发送设置目标电流{(actualCurrent / 10.0):F1}A指令");
             }
             catch (Exception ex)
             {
@@ -4390,6 +4393,7 @@ namespace FCU_氢燃料电池控
                 tbk_LoadCurrentPower.Text = (data.CurrentPower / 10.0).ToString("F1");
                 tbk_LoadMaxPower.Text = (data.MaxPower / 10.0).ToString("F1");
                 tbk_LoadLockCurrent.Text = (data.LockCurrent / 10.0).ToString("F1");
+                _lastLoadState = data.LoadState;
 
                 // 根据拉载状态设置动态颜色
                 Brush stateColor = data.LoadState switch
