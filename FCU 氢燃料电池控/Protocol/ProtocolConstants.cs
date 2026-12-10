@@ -267,6 +267,12 @@ namespace FCU_氢燃料电池控.Protocol
         public const ushort PARAM_TYPE_CURRENT_CALIBRATION = 0x0302;
 
         /// <summary>
+        /// 参数类型：输入反馈电流标定（450V_FCU_NewPCB main@915171f，fcu_protocol.h FCU_PARAM_ID_IN_CURRENT_CALIBRATION）。
+        /// IN-A通道k、b，线上布局同0x0302；0x05仅OFF写入，0x0A回读数据域=ID(2B)+子索引(1B)+k、b
+        /// </summary>
+        public const ushort PARAM_TYPE_IN_CURRENT_CALIBRATION = 0x0303;
+
+        /// <summary>
         /// 参数类型：风扇及温度参数
         /// </summary>
         public const ushort PARAM_TYPE_FAN_TEMP = 0x0401;

@@ -4,13 +4,14 @@ using FCU_氢燃料电池控.Protocol;
 
 namespace FCU_氢燃料电池控.Services
 {
-    /// <summary>UI线程单事务；共享0x82需独占，ACK后回读核对，断线不重试写入。</summary>
+    /// <summary>UI线程单事务；共享0x82需独占，ACK后回读核对，断线不重试写入。0x0302、0x0303各持一个实例。</summary>
     public sealed class CurrentCalibrationSession
     {
         private enum Phase { Idle, Reading, Writing, Verifying }
         private volatile Phase _phase;
         private readonly Func<byte[], bool> _send;
         private readonly Func<long> _clock;
+        private readonly CurrentCalibrationDefinition _definition;
         private long _started;
         private long _quietUntil;
         private byte _address;
@@ -21,10 +22,15 @@ namespace FCU_氢燃料电池控.Services
         public CurrentCalibration? Actual { get; private set; }
         public bool Verified { get; private set; }
         public int Epoch { get; private set; }
-        public string Status { get; private set; } = "尚未读取输入拉载标定，输入框为默认值";
+        public string Name => _definition.Name;
+        public string Status { get; private set; }
 
-        public CurrentCalibrationSession(Func<byte[], bool> send, Func<long>? clock = null)
-        { _send = send; _clock = clock ?? (() => Environment.TickCount64); }
+        public CurrentCalibrationSession(Func<byte[], bool> send, Func<long>? clock = null, CurrentCalibrationDefinition? definition = null)
+        {
+            _send = send; _clock = clock ?? (() => Environment.TickCount64);
+            _definition = definition ?? CurrentCalibrationDefinition.Load;
+            Status = $"尚未读取{_definition.Name}，输入框为默认值";
+        }
 
         public void ReportRejection(string message) => Status = message;
         public bool Blocks(byte[] frame)
@@ -57,8 +63,9 @@ namespace FCU_氢燃料电池控.Services
             Epoch++; _address = address; _requested = values;
             Actual = null; Verified = false;
             _phase = values == null ? Phase.Reading : Phase.Writing;
-            Status = values == null ? "等待输入拉载标定回读" : "等待FCU保存输入拉载标定（仅OFF可写）";
-            return SendOwned(values == null ? CurrentCalibrationProtocol.Read(address) : CurrentCalibrationProtocol.Write(address, values));
+            Status = values == null ? $"等待{_definition.Name}回读" : $"等待FCU保存{_definition.Name}（仅OFF可写）";
+            return SendOwned(values == null ? CurrentCalibrationProtocol.Read(address, _definition) :
+                CurrentCalibrationProtocol.Write(address, values, _definition));
         }
 
         private bool SendOwned(byte[] frame)
@@ -81,43 +88,43 @@ namespace FCU_氢燃料电池控.Services
                 {
                     string reason = frame[5] == 3 ? "仅电堆OFF可写，停止拉载不等于OFF" : frame[5] == 9 ? "保存失败，固件已回滚" :
                         ProtocolConstants.GetErrorCodeDescription(frame[5]);
-                    Finish($"输入拉载标定写入失败：{reason}");
+                    Finish($"{_definition.Name}写入失败：{reason}");
                 }
                 else
                 {
                     _phase = Phase.Verifying; Status = "FCU报告保存成功，正在回读核对k、b";
-                    SendOwned(CurrentCalibrationProtocol.Read(_address));
+                    SendOwned(CurrentCalibrationProtocol.Read(_address, _definition));
                 }
                 return true;
             }
             if (_phase is Phase.Reading or Phase.Verifying && frame.Length >= 10 && frame[2] == _address &&
-                frame[3] == 0x8A && frame[5] == 3 && frame[6] == 2)
+                frame[3] == 0x8A && frame[5] == _definition.IdHigh && frame[6] == _definition.IdLow)
             {
-                if (CurrentCalibrationProtocol.TryParse(frame, _address, out var actual))
+                if (CurrentCalibrationProtocol.TryParse(frame, _address, out var actual, _definition))
                 {
                     Actual = actual;
                     Verified = _phase == Phase.Verifying && actual == _requested;
-                    Finish(_phase == Phase.Reading ? "输入拉载标定读取成功" : Verified ? "输入拉载标定写入并回读一致，已保存" :
-                        "输入拉载标定回读不一致，请核对设备k、b");
+                    Finish(_phase == Phase.Reading ? $"{_definition.Name}读取成功" : Verified ? $"{_definition.Name}写入并回读一致，已保存" :
+                        $"{_definition.Name}回读不一致，请核对设备k、b");
                     return true;
                 }
                 if (FirmwareMainProtocol.IsResponse(frame, _address, 0x8A, 3) && frame[7] == 0)
-                { Finish("固件不支持输入拉载标定0x0302，输入未改变"); return true; }
+                { Finish($"固件不支持{_definition.Name}0x{_definition.ParameterId:X4}，输入未改变"); return true; }
                 if (FirmwareMainProtocol.IsResponse(frame, _address, 0x8A, 11))
-                { Finish("输入拉载标定回读非法（系数或子索引），输入未改变"); return true; }
+                { Finish($"{_definition.Name}回读非法（系数或子索引），输入未改变"); return true; }
             }
             return false;
         }
 
         public void Tick()
         {
-            if (IsBusy && _clock() - _started >= ProtocolConstants.SharedResponseWindowMs) Finish("输入拉载标定响应超时，设备结果未知；请重新读取核对", unknown: true);
+            if (IsBusy && _clock() - _started >= ProtocolConstants.SharedResponseWindowMs) Finish($"{_definition.Name}响应超时，设备结果未知；请重新读取核对", unknown: true);
         }
         public void Reset()
         {
             Epoch++;
             if (_phase is Phase.Writing or Phase.Verifying) _quietUntil = _clock() + ProtocolConstants.SharedResponseWindowMs;
-            Status = IsBusy ? "连接、目标或操作模式改变，标定操作中断，设备结果未知；请重新读取" : "尚未读取当前设备输入拉载标定";
+            Status = IsBusy ? "连接、目标或操作模式改变，标定操作中断，设备结果未知；请重新读取" : $"尚未读取当前设备{_definition.Name}";
             _phase = Phase.Idle; Actual = null; Verified = false;
         }
         private void Finish(string message, bool unknown = false)

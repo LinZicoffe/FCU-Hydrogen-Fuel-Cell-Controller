@@ -168,22 +168,23 @@ internal static class ControlSafetyChecks
                 eventField.SetValue(h.Window, oldHandler);
             }
         });
-        foreach (bool calibration in new[] { false, true })
+        foreach (var pending in new[] { ("", "待机"), ("_currentCalibration", "0302标定"), ("_feedbackCalibration", "0303标定") })
         {
-            Case(calibration ? "标定超时后的共享应答" : "待机超时后的共享应答", h =>
+            Case(pending.Item2 + "超时后的共享应答", h =>
             {
                 long now = 0;
-                if (calibration)
-                {
-                    var session = new CurrentCalibrationSession(f => (bool)Call(h.Window, "SendFrame", f)!, () => now);
-                    Set(h.Window, "_currentCalibration", session);
-                    session.Write(1, new CurrentCalibration(1, 0)); now = 3000; session.Tick();
-                }
-                else
+                if (pending.Item1.Length == 0)
                 {
                     var session = new StandbyPeriodSession(f => (bool)Call(h.Window, "SendFrame", f)!, () => now);
                     Set(h.Window, "_standbyPeriod", session);
                     session.Write(1, 10); now = 3000; session.Tick();
+                }
+                else
+                {
+                    var session = new CurrentCalibrationSession(f => (bool)Call(h.Window, "SendFrame", f)!, () => now,
+                        pending.Item1 == "_feedbackCalibration" ? CurrentCalibrationDefinition.Feedback : null);
+                    Set(h.Window, pending.Item1, session);
+                    session.Write(1, new CurrentCalibration(1, 0)); now = 3000; session.Tick();
                 }
                 Set(h.Window, "_lastSharedSetAt", -3001L);
                 bool load = (bool)Call(h.Window, "SendLoadControlCommand", (byte)0x15, new byte[] { 0, 50 })!;
@@ -192,6 +193,52 @@ internal static class ControlSafetyChecks
                 Program.Check(!h.Vm.StatusMessage.Contains("执行成功"), "late dedicated write82 remains unassociated");
             });
         }
+        // 迟到应答窗口是门禁判定而非传输层拦截：升级准备不发帧，只可能被门禁拒绝；两组标定各超时一次，点的都是另一组。
+        foreach (var calibration in new[] { ("_currentCalibration", "FeedbackCalibration", (byte)3), ("_feedbackCalibration", "CurrentCalibration", (byte)2) })
+        {
+            Case(calibration.Item1 + "迟到应答窗口门禁", h =>
+            {
+                long now = 0;
+                var session = new CurrentCalibrationSession(f => (bool)Call(h.Window, "SendFrame", f)!, () => now,
+                    calibration.Item1 == "_feedbackCalibration" ? CurrentCalibrationDefinition.Feedback : null);
+                Set(h.Window, calibration.Item1, session);
+                session.Write(1, new CurrentCalibration(1, 0)); now = ProtocolConstants.SharedResponseWindowMs; session.Tick();
+                var view = h.Window.FindName("FirmwareUpgradeView");
+                var bridge = (FCU_氢燃料电池控.Views.FirmwareUpgradeView.IBlHostBridge)view.GetType().GetField("_bridge", Hidden)!.GetValue(view)!;
+                Set(h.Window, "_lastSharedSetAt", -3001L);
+                Program.Check(session.MayHaveLateAck && !bridge.TryPrepareUpgrade(), "upgrade preparation waits for calibration late ACK window");
+                ((Button)h.Window.FindName("btn_Write" + calibration.Item2)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Program.Check(((TextBlock)h.Window.FindName("tbk_" + calibration.Item2 + "Status")).Text.Contains("其他指令正在等待响应") &&
+                    h.Serial.Sent.Count == 1, "other calibration write is rejected by gating during late ACK window");
+                now += ProtocolConstants.SharedResponseWindowMs;
+                Set(h.Window, "_lastSharedSetAt", -3001L);
+                ((Button)h.Window.FindName("btn_Write" + calibration.Item2)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Program.Check(h.Serial.Sent.Count == 2 && h.Serial.Sent[^1][6] == calibration.Item3, "other calibration write resumes after late ACK window expires");
+            });
+        }
+        Case("两组标定串行占用", h =>
+        {
+            var load = (CurrentCalibrationSession)Get(h.Window, "_currentCalibration")!;
+            var feedback = (CurrentCalibrationSession)Get(h.Window, "_feedbackCalibration")!;
+            var fitted = new CurrentCalibration(.9712f, -.2675f);
+            // 走构造器装配的真实租约：0x0303忙时，另一组标定帧在传输层即被拦截。
+            Program.Check(feedback.Write(1, fitted) && h.Serial.Sent.Count == 1 && h.Serial.Sent[0][5] == 3 && h.Serial.Sent[0][6] == 3,
+                "0303 write passes the real transport lease with its own id");
+            Program.Check(!h.Serial.SendData(CurrentCalibrationProtocol.Read(1)) && !load.Write(1, new CurrentCalibration(1, 0)) &&
+                h.Serial.Sent.Count == 1 && !load.IsBusy, "busy 0303 blocks 0302 frames at transport");
+            Program.Check(h.Serial.SendData(ProtocolHandler.BuildRequestFrame(1, 9, Array.Empty<byte>())), "stack stop still passes during 0303 transaction");
+            h.Receive(1, 0x82, 0); Drain();
+            Program.Check(feedback.IsBusy && h.Serial.Sent[^1][3] == 0x0A && h.Serial.Sent[^1][5] == 3 && h.Serial.Sent[^1][6] == 3, "0303 ACK requests its own readback");
+            h.Receive(1, 0x8A, 3, 3, 0, 0x3F, 0x78, 0xA0, 0x90, 0xBE, 0x88, 0xF5, 0xC3); Drain();
+            Program.Check(feedback.Verified && feedback.Actual == fitted && !load.Verified && load.Actual == null && !feedback.IsBusy,
+                "0303 verifies through the real RX route without touching 0302");
+            Program.Check(load.Read(1) && h.Serial.Sent.Count == 4 && !feedback.Read(1) &&
+                !h.Serial.SendData(CurrentCalibrationProtocol.Read(1, CurrentCalibrationDefinition.Feedback)) && h.Serial.Sent.Count == 4,
+                "0302 transaction blocks 0303 in turn");
+            h.Receive(1, 0x8A, 3, 2, 0, 0x3F, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00); Drain();
+            Program.Check(!load.IsBusy && load.Actual == new CurrentCalibration(1, 0) && !feedback.IsBusy && feedback.Actual == null,
+                "0302 readback leaves 0303 session untouched");
+        });
         Case("后台状态接收时重连同地址", h =>
         {
             using var entered = new ManualResetEventSlim();

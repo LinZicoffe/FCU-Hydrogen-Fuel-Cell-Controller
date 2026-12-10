@@ -38,11 +38,12 @@ namespace FCU_氢燃料电池控
             _bmsCache = new BmsCacheSession(SendFrame);
             _standbyPeriod = new StandbyPeriodSession(SendFrame);
             _currentCalibration = new CurrentCalibrationSession(SendFrame);
+            _feedbackCalibration = new CurrentCalibrationSession(SendFrame, definition: CurrentCalibrationDefinition.Feedback);
             _parameterWrite = new ParameterWriteSession(SendFrame, CanSendParameterWrite);
             _ordinaryQueries = new OrdinaryQueryTracker();
             _viewModel!.ParameterManager.ParameterWriter = BeginParameterWrite;
             _viewModel.GetSerialPortManager().SendBlocked = frame => _standbyPeriod.Blocks(frame) ||
-                _currentCalibration.Blocks(frame) || _parameterWrite.Blocks(frame) || _ordinaryQueries.Blocks(frame) ||
+                CalibrationBlocks(frame) || _parameterWrite.Blocks(frame) || _ordinaryQueries.Blocks(frame) ||
                 BlocksManualControlFrame(frame);
             _firmwareMainTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
             _firmwareMainTimer.Tick += (_, _) =>
@@ -52,6 +53,8 @@ namespace FCU_氢燃料电池控
                 RenderStandbyPeriod();
                 _currentCalibration.Tick();
                 RenderCurrentCalibration();
+                _feedbackCalibration.Tick();
+                RenderFeedbackCalibration();
                 RenderMonitoringStatus();
                 TickOrdinaryQueries();
                 _parameterWrite.Tick();
@@ -72,7 +75,7 @@ namespace FCU_氢燃料电池控
         private bool CanReadBmsCache() => _isSerialOpen && !_blUpgradeMode && !FirmwareUpgradeView.IsBusy &&
             !DirectBmsMode && !_bmsBusExchangeInProgress && !_bmsReturnInFlight && !_awaitingStackInfo &&
             _bmsService?.IsBusy != true && _bmsCache?.Waiting != true && _standbyPeriod?.IsBusy != true &&
-            _currentCalibration?.IsBusy != true && _parameterWrite?.IsBusy != true && _ordinaryQueries?.IsBusy != true && !ManualControlBusy;
+            !CalibrationBusy && _parameterWrite?.IsBusy != true && _ordinaryQueries?.IsBusy != true && !ManualControlBusy;
 
         private void RequestBmsCache()
         {
@@ -108,10 +111,11 @@ namespace FCU_氢燃料电池控
             _bmsCache?.Reset();
             _standbyPeriod?.Reset();
             _currentCalibration?.Reset();
+            _feedbackCalibration?.Reset();
             _nextCacheRead = 0;
             RenderBmsCache();
             RenderStandbyPeriod();
-            RenderCurrentCalibration();
+            RenderCalibrations();
         }
 
         private void RenderStandbyPeriod()
@@ -126,8 +130,8 @@ namespace FCU_氢燃料电池控
         {
             if (!_isSerialOpen || _blUpgradeMode || FirmwareUpgradeView.IsBusy)
             { ReportStandbyError("请先连接FCU并等待固件升级操作结束"); return; }
-            if (_standbyPeriod == null || _standbyPeriod.IsBusy || _currentCalibration?.IsBusy == true ||
-                (write && _standbyPeriod.MayHaveLateAck) || _currentCalibration?.MayHaveLateAck == true ||
+            if (_standbyPeriod == null || _standbyPeriod.IsBusy || CalibrationBusy ||
+                (write && _standbyPeriod.MayHaveLateAck) || CalibrationMayHaveLateAck ||
                 _parameterWrite?.IsBusy == true || _parameterWrite?.MayHaveLateAck == true || _bmsCache?.Waiting == true || _awaitingStackInfo ||
                 _ordinaryQueries?.IsBusy == true || _ordinaryQueries?.MayHaveLateReply == true ||
                 _bmsService?.IsBusy == true || _bmsBusExchangeInProgress || _bmsReturnInFlight ||

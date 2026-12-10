@@ -14,7 +14,7 @@ namespace FCU_氢燃料电池控
         private long _lastParameterReadAt = -3001;
 
         private bool CanSendParameterWrite() => !_awaitingStackInfo && _bmsCache?.Waiting != true &&
-            _standbyPeriod?.MayHaveLateAck != true && _currentCalibration?.MayHaveLateAck != true &&
+            _standbyPeriod?.MayHaveLateAck != true && !CalibrationMayHaveLateAck &&
             _ordinaryQueries?.IsBusy != true && _ordinaryQueries?.MayHaveLateReply != true &&
             _bmsService?.IsBusy != true && Environment.TickCount64 - _lastParameterReadAt >= 350 &&
             Environment.TickCount64 - _lastSharedSetAt >= ProtocolConstants.SharedResponseWindowMs && !ManualControlBusy && !ManualControlQuiet;
@@ -29,8 +29,8 @@ namespace FCU_氢燃料电池控
             }
             if (!_isSerialOpen || _blUpgradeMode || _upgradePrecheckMode || FirmwareUpgradeView.IsBusy)
                 return RejectParameterWrite("参数未发送：请先打开串口并等待固件升级结束");
-            if (_standbyPeriod?.IsBusy == true || _currentCalibration?.IsBusy == true ||
-                _standbyPeriod?.MayHaveLateAck == true || _currentCalibration?.MayHaveLateAck == true ||
+            if (_standbyPeriod?.IsBusy == true || CalibrationBusy ||
+                _standbyPeriod?.MayHaveLateAck == true || CalibrationMayHaveLateAck ||
                 _ordinaryQueries?.MayHaveLateReply == true ||
                 _bmsBusExchangeInProgress || _bmsReturnInFlight || ManualControlBusy || ManualControlQuiet ||
                 _pendingSocWrite != null || _pendingSocReadDeviceAddress.HasValue ||

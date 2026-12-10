@@ -19,7 +19,7 @@ namespace FCU_氢燃料电池控
             if (ManualControlBusy || ManualControlQuiet || _blUpgradeMode || _upgradePrecheckMode ||
                 FirmwareUpgradeView.IsBusy || _parameterWrite?.IsBusy == true || _parameterWrite?.MayHaveLateAck == true ||
                 _standbyPeriod?.IsBusy == true || _standbyPeriod?.MayHaveLateAck == true ||
-                _currentCalibration?.IsBusy == true || _currentCalibration?.MayHaveLateAck == true ||
+                CalibrationBusy || CalibrationMayHaveLateAck ||
                 _ordinaryQueries?.IsBusy == true || _ordinaryQueries?.MayHaveLateReply == true ||
                 _bmsCache?.Waiting == true || _bmsService?.IsBusy == true || _bmsBusExchangeInProgress ||
                 _bmsReturnInFlight || _pendingSocWrite != null || _pendingSocReadDeviceAddress.HasValue ||

@@ -1138,7 +1138,7 @@ namespace FCU_氢燃料电池控
         private void PollingTimer_Tick(object? sender, EventArgs e)
         {
             if (ManualControlBusy) return;
-            if (_bmsCache?.Waiting == true || _standbyPeriod?.IsBusy == true || _currentCalibration?.IsBusy == true ||
+            if (_bmsCache?.Waiting == true || _standbyPeriod?.IsBusy == true || CalibrationBusy ||
                 _parameterWrite?.IsBusy == true || _bmsBusExchangeInProgress || _bmsReturnInFlight) return;
             try
             {
@@ -2905,7 +2905,7 @@ namespace FCU_氢燃料电池控
 
         private void OnFrameSent(byte[] frame)
         {
-            if (_parameterWrite?.IsBusy != true && _standbyPeriod?.IsBusy != true && _currentCalibration?.IsBusy != true)
+            if (_parameterWrite?.IsBusy != true && _standbyPeriod?.IsBusy != true && !CalibrationBusy)
             {
                 _ordinaryQueries?.Sent(frame);
                 if (frame.Length >= 7 && frame[3] == 7 &&
@@ -3059,6 +3059,14 @@ namespace FCU_氢燃料电池控
                 {
                     int calibrationEpoch = _currentCalibration?.Epoch ?? -1;
                     Dispatcher.BeginInvoke(() => ReceiveCurrentCalibration(frame, calibrationEpoch));
+                    return;
+                }
+                // 0x0303与0x0302共用0x82应答；两组标定互斥，按忙会话或回读参数ID各自归属，不串到对方输入框。
+                if ((_feedbackCalibration?.IsBusy == true && functionCode == 0x82) ||
+                    (functionCode == 0x8A && frame.Length >= 10 && frame[5] == 3 && frame[6] == 3))
+                {
+                    int feedbackEpoch = _feedbackCalibration?.Epoch ?? -1;
+                    Dispatcher.BeginInvoke(() => ReceiveFeedbackCalibration(frame, feedbackEpoch));
                     return;
                 }
                 if (_standbyPeriod?.IsBusy == true && (functionCode == 0x82 ||
@@ -4665,7 +4673,7 @@ namespace FCU_氢燃料电池控
 
         private bool CheckBmsReady()
         {
-            if (_upgradePrecheckMode || !DirectBmsMode || !_bmsTakeoverConfirmed || _bmsReturnInFlight || _bmsBusExchangeInProgress || _standbyPeriod?.IsBusy == true || _currentCalibration?.IsBusy == true)
+            if (_upgradePrecheckMode || !DirectBmsMode || !_bmsTakeoverConfirmed || _bmsReturnInFlight || _bmsBusExchangeInProgress || _standbyPeriod?.IsBusy == true || CalibrationBusy)
             {
                 HC.Growl.Warning("请先选择直接Modbus诊断并等待FCU确认总线接管");
                 return false;
@@ -5510,8 +5518,8 @@ namespace FCU_氢燃料电池控
             {
                 return _owner.Dispatcher.Invoke(() =>
                 {
-                    if (!_owner._isSerialOpen || _owner._standbyPeriod?.IsBusy == true || _owner._currentCalibration?.IsBusy == true ||
-                        _owner._standbyPeriod?.MayHaveLateAck == true || _owner._currentCalibration?.MayHaveLateAck == true ||
+                    if (!_owner._isSerialOpen || _owner._standbyPeriod?.IsBusy == true || _owner.CalibrationBusy ||
+                        _owner._standbyPeriod?.MayHaveLateAck == true || _owner.CalibrationMayHaveLateAck ||
                         _owner._bmsCache?.Waiting == true || _owner._awaitingStackInfo || _owner._bmsService?.IsBusy == true ||
                         _owner._parameterWrite?.IsBusy == true || _owner._parameterWrite?.MayHaveLateAck == true ||
                         _owner._ordinaryQueries?.IsBusy == true || _owner._ordinaryQueries?.MayHaveLateReply == true ||

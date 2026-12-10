@@ -9,6 +9,7 @@ using System.Windows.Media.Imaging;
 using FCU_氢燃料电池控;
 using FCU_氢燃料电池控.Protocol;
 using FCU_氢燃料电池控.Managers;
+using FCU_氢燃料电池控.Models;
 using FCU_氢燃料电池控.Services;
 using FCU_氢燃料电池控.ViewModels;
 
@@ -119,8 +120,9 @@ internal static class UiChecks
             Program.Check(serial.Sent.All(f => f[3] != 0x0D), "cache connection and normal close do not write Flash");
             var standby = (StandbyPeriodSession)Get(window, "_standbyPeriod")!;
             var calibration = (CurrentCalibrationSession)Get(window, "_currentCalibration")!;
+            var feedback = (CurrentCalibrationSession)Get(window, "_feedbackCalibration")!;
             var parameterWrite = (ParameterWriteSession)Get(window, "_parameterWrite")!;
-            serial.SendBlocked = f => standby.Blocks(f) || calibration.Blocks(f) || parameterWrite.Blocks(f) ||
+            serial.SendBlocked = f => standby.Blocks(f) || calibration.Blocks(f) || feedback.Blocks(f) || parameterWrite.Blocks(f) ||
                 ((OrdinaryQueryTracker)Get(window, "_ordinaryQueries")!).Blocks(f);
             var input = (TextBox)window.FindName("tbx_StandbyPeriod");
             var write = (Button)window.FindName("btn_WriteStandbyPeriod");
@@ -296,6 +298,111 @@ internal static class UiChecks
             Program.Check(!calibration.IsBusy && kInput.IsEnabled, "0302 common mode/upgrade reset releases UI");
             // 默认显示回归，呈现时不把示例系数当已保存默认值。
             kInput.Text = "1"; bInput.Text = "0";
+            // 0x0303输入反馈电流标定：与0x0302共用门禁、租约和RX分流，两组互斥且回读不串输入框。
+            // 上一段的写入与断线可能留下迟到应答窗口：先按真实时钟等其过期，后面的门禁用例才只受被测条件影响。
+            for (int i = 0; i < 100 && (((ParameterWriteSession)Get(window, "_parameterWrite")!).MayHaveLateAck ||
+                ((StandbyPeriodSession)Get(window, "_standbyPeriod")!).MayHaveLateAck || calibration.MayHaveLateAck); i++)
+            { System.Threading.Thread.Sleep(20); Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle); }
+            // 门禁用例的前提：除被测条件外其余共享门禁空闲，避免用例因别的门禁“顺带”拦截而误通过。
+            void AssertGatesIdle(string where)
+            {
+                var writeSession = (ParameterWriteSession)Get(window, "_parameterWrite")!;
+                var standbySession = (StandbyPeriodSession)Get(window, "_standbyPeriod")!;
+                var queries = (OrdinaryQueryTracker)Get(window, "_ordinaryQueries")!;
+                Program.Check(!writeSession.IsBusy && !writeSession.MayHaveLateAck && !standbySession.IsBusy && !standbySession.MayHaveLateAck &&
+                    !queries.IsBusy && !queries.MayHaveLateReply && !(bool)Get(window, "_awaitingStackInfo")! &&
+                    !(bool)Get(window, "_bmsBusExchangeInProgress")! && !(bool)Get(window, "_bmsReturnInFlight")!, where + ": other shared gates are idle");
+            }
+            var fitK = (TextBox)window.FindName("tbx_FeedbackCalibrationK");
+            var fitB = (TextBox)window.FindName("tbx_FeedbackCalibrationB");
+            var fitRead = (Button)window.FindName("btn_ReadFeedbackCalibration");
+            var fitWrite = (Button)window.FindName("btn_WriteFeedbackCalibration");
+            var fitStatus = (TextBlock)window.FindName("tbk_FeedbackCalibrationStatus");
+            Program.Check(fitK.Text == "1" && fitB.Text == "0" && fitStatus.Text.Contains("输入反馈电流标定"), "0303 UI defaults are neutral coefficients");
+            foreach (var invalid in new[] { ("0", "0"), ("-1", "0"), ("NaN", "0"), ("Infinity", "0"),
+                ("1e100", "0"), ("1", "NaN"), ("1", "-Infinity"), ("1", "abc"), ("1", "1,5") })
+            {
+                fitK.Text = invalid.Item1; fitB.Text = invalid.Item2; Set(window, "_lastSharedSetAt", -3001L);
+                int before = serial.Sent.Count; fitWrite.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Call(window, "RenderFeedbackCalibration");
+                Program.Check(!feedback.IsBusy && serial.Sent.Count == before && fitStatus.Text.Contains("有限"), "0303 UI invalid input persists and sends nothing");
+            }
+            fitK.Text = "0.9712"; fitB.Text = "-0.2675";
+            AssertGatesIdle("0303 quiet window");
+            Call(window, "OnFrameSent", ProtocolHandler.BuildRequestFrame(2, 5, new byte[6]));
+            int beforeFit = serial.Sent.Count; fitRead.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(!feedback.IsBusy && serial.Sent.Count == beforeFit && fitStatus.Text.Contains("等待响应"), "0303 quiet window gates real UI");
+            Set(window, "_lastSharedSetAt", -3001L);
+            fitWrite.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var expectedFit = new FCU_氢燃料电池控.Models.CurrentCalibration(.9712f, -.2675f);
+            Program.Check(feedback.IsBusy && serial.Sent[^1].SequenceEqual(CurrentCalibrationProtocol.Write(2, expectedFit, CurrentCalibrationDefinition.Feedback)) &&
+                serial.Sent[^1][3] == 5 && serial.Sent[^1][4] == 10 && serial.Sent[^1][5] == 3 && serial.Sent[^1][6] == 3 &&
+                serial.Sent[^1][7..15].SequenceEqual(Convert.FromHexString("3F78A090BE88F5C3")) &&
+                !fitK.IsEnabled && !fitWrite.IsEnabled, "0303 actual UI sends only 0x0303 BE k/b and freezes editing");
+            // 两组标定互斥：0x0303事务期间点0x0302读写，须指明另一组占用；0x0302会话不启动，也不发任何帧。
+            AssertGatesIdle("0303 excludes 0302");
+            int beforeOther = serial.Sent.Count;
+            calRead.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(!calibration.IsBusy && serial.Sent.Count == beforeOther && calStatus.Text.Contains("另一组标定") &&
+                fitStatus.Text.Contains("等待FCU保存"), "0303 transaction rejects 0302 read and names the busy group");
+            calWrite.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(!calibration.IsBusy && !calibration.Verified && serial.Sent.Count == beforeOther && calStatus.Text.Contains("另一组标定"),
+                "0303 transaction rejects 0302 write");
+            Call(window, "BeginStandbyPeriod", false);
+            // 下列操作都须被门禁直接拒绝（提示“其他指令正在等待响应/状态不变”），而不是放进会话后才被传输层租约拦成“发送失败”。
+            Program.Check(!standby.IsBusy && ((TextBlock)window.FindName("tbk_StandbyPeriodStatus")).Text.Contains("其他指令正在等待响应") &&
+                !bridge.TryPrepareUpgrade() && feedback.IsBusy, "0303 blocks standby and upgrade by gating during transaction");
+            string cacheStatus = cache.Status;
+            Call(window, "RequestBmsCache");
+            Program.Check(!cache.Waiting && cache.Status == cacheStatus, "0303 transaction does not start BMS cache query");
+            Program.Check(!(bool)Call(window, "SendFrame", FirmwareMainProtocol.ReadBmsCache(2))!, "0303 lease blocks raw ordinary sends");
+            Program.Check(!(bool)Call(window, "SetParameter", "DCDC", (byte)5, (Func<byte[]>)(() => Convert.FromHexString("030100500014")))! &&
+                ((TextBlock)window.FindName("tbk_ParameterWriteStatus")).Text.Contains("其他控制指令正在等待响应"), "0303 blocks ordinary parameter write by gating");
+            Call(window, "OnFrameReceived", ProtocolHandler.BuildRequestFrame(2, 0x82, new byte[] { 0 }));
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            Program.Check(feedback.IsBusy && !feedback.Verified && calibration.Actual == null &&
+                serial.Sent[^1].SequenceEqual(CurrentCalibrationProtocol.Read(2, CurrentCalibrationDefinition.Feedback)), "0303 actual ACK starts readback before success");
+            Call(window, "OnFrameReceived", calBack); // 0x0302回读：RX按ID分流，不推进0x0303也不改其输入框。
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            Program.Check(feedback.IsBusy && !feedback.Verified && fitK.Text == "0.9712" && fitB.Text == "-0.2675", "0302 readback never fills or verifies 0303 inputs");
+            byte[] fitBack = ProtocolHandler.BuildRequestFrame(2, 0x8A, new byte[] { 3, 3, 0 }
+                .Concat(CurrentCalibrationProtocol.Write(2, expectedFit, CurrentCalibrationDefinition.Feedback)[7..15]).ToArray());
+            Call(window, "OnFrameReceived", fitBack);
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            Program.Check(feedback.Verified && fitK.IsEnabled && fitStatus.Text.Contains("回读一致") && fitStatus.Text.Contains("输入反馈电流标定") &&
+                float.Parse(fitK.Text, System.Globalization.CultureInfo.InvariantCulture) == expectedFit.K &&
+                float.Parse(fitB.Text, System.Globalization.CultureInfo.InvariantCulture) == expectedFit.B &&
+                kInput.Text == "1" && bInput.Text == "0" && !calibration.Verified, "0303 actual readback roundtrips float32 through UI without touching 0302");
+            Set(window, "_lastSharedSetAt", -3001L); fitRead.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            string savedFitK = fitK.Text, savedFitB = fitB.Text;
+            Call(window, "OnFrameReceived", ProtocolHandler.BuildRequestFrame(2, 0x8A, new byte[] { 3, 3, 0 }));
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            Program.Check(fitStatus.Text.Contains("不支持") && fitK.Text == savedFitK && fitB.Text == savedFitB, "0303 old firmware cannot zero inputs or claim success");
+            fitRead.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Call(window, "OnFrameReceived", fitBack); feedback.Reset(); feedback.Read(2);
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            Program.Check(feedback.IsBusy && feedback.Actual == null, "0303 queued old readback rejected after new same-address epoch");
+            Call(window, "OnSerialConnectionChanged", serial, false);
+            Program.Check(!feedback.IsBusy && feedback.Actual == null && fitStatus.Text.Contains("中断"), "0303 disconnect clears pending session and reports uncertainty");
+            Set(window, "_isSerialOpen", true); Set(window, "_lastSharedSetAt", -3001L); feedback.Read(2);
+            vm.DeviceAddress = "3";
+            Program.Check(!feedback.IsBusy && feedback.Actual == null, "0303 target change resets session");
+            vm.DeviceAddress = "2"; feedback.Reset(); calibration.Reset();
+            // 反向互斥：0x0302事务期间点0x0303读写同样被拒绝并指明占用组；0x0303回读也不能满足0x0302会话。
+            AssertGatesIdle("0302 excludes 0303");
+            calibration.Read(2); beforeFit = serial.Sent.Count;
+            fitRead.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(!feedback.IsBusy && serial.Sent.Count == beforeFit && fitStatus.Text.Contains("另一组标定"), "0302 transaction rejects 0303 read and names the busy group");
+            fitWrite.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(!feedback.IsBusy && !feedback.Verified && serial.Sent.Count == beforeFit && fitStatus.Text.Contains("另一组标定"), "0302 transaction rejects 0303 write");
+            Call(window, "OnFrameReceived", fitBack);
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            Program.Check(calibration.IsBusy && calibration.Actual == null && fitK.Text == savedFitK, "0303 readback cannot satisfy 0302 session");
+            Call(window, "ResetFirmwareMainSession");
+            Program.Check(!feedback.IsBusy && !calibration.IsBusy && fitK.IsEnabled && fitStatus.Text.Contains("尚未读取当前设备输入反馈电流标定"),
+                "0303 common mode/upgrade reset releases UI");
+            // 默认显示回归，呈现时不把示例系数当已保存默认值。
+            fitK.Text = "1"; fitB.Text = "0";
             CheckParameterWrites(window, vm, serial);
             CheckPressureFields(window, vm, serial);
             CheckPollingTimeoutHealth(window, vm, serial);
@@ -344,9 +451,14 @@ internal static class UiChecks
         DependencyObject? parent = group;
         while (parent != null && parent is not TabItem) parent = LogicalTreeHelper.GetParent(parent);
         Program.Check(parent is TabItem tab && tab.Header?.ToString() == "电流设置", "0302 calibration belongs to current settings tab");
+        var fitGroup = (FrameworkElement)window.FindName("grp_FeedbackCalibration");
+        DependencyObject? fitParent = fitGroup;
+        while (fitParent != null && fitParent is not TabItem) fitParent = LogicalTreeHelper.GetParent(fitParent);
+        Program.Check(ReferenceEquals(fitParent, parent), "0303 calibration sits in the same current settings tab");
         var tabs = (TabControl)window.FindName("MainTabControl");
         tabs.SelectedItem = parent;
         var display = (TextBlock)window.FindName("tbk_CalibrationInputCurrent");
+        var fitDisplay = (TextBlock)window.FindName("tbk_FeedbackCalibrationInputCurrent");
         void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
         void Report(ushort current)
         {
@@ -358,22 +470,22 @@ internal static class UiChecks
         }
         vm.IsConnected = true;
         Pump();
-        Program.Check(display.Text == "--", "0302 current unavailable before first report");
+        Program.Check(display.Text == "--" && fitDisplay.Text == "--", "0302/0303 current unavailable before first report");
         Report(123);
         Program.Check(display.Text == vm.DCDCInputCurrent && display.Text == (12.3).ToString("F1") &&
-            display.Text != vm.DCDCOutputCurrent, "0302 current uses real 0x87 input current scaled by 0.1A");
+            display.Text != vm.DCDCOutputCurrent && fitDisplay.Text == display.Text, "0302/0303 current uses real 0x87 input current scaled by 0.1A");
         Report(245);
-        Program.Check(display.Text == (24.5).ToString("F1"), "0302 current follows subsequent reports on the same tab");
+        Program.Check(display.Text == (24.5).ToString("F1") && fitDisplay.Text == display.Text, "0302/0303 current follows subsequent reports on the same tab");
         Report(0);
-        Program.Check(display.Text == (0.0).ToString("F1"), "0302 current shows a valid zero reading");
+        Program.Check(display.Text == (0.0).ToString("F1") && fitDisplay.Text == display.Text, "0302/0303 current shows a valid zero reading");
         Report(123);
         vm.IsConnected = false;
         Pump();
-        Program.Check(display.Text == "--", "0302 current hides old readings when disconnected");
+        Program.Check(display.Text == "--" && fitDisplay.Text == "--", "0302/0303 current hides old readings when disconnected");
         vm.IsConnected = true;
         vm.DeviceAddress = "3";
         Pump();
-        Program.Check(display.Text == "--" && vm.DCDCInputCurrent == "--", "0302 current cleared when target changes");
+        Program.Check(display.Text == "--" && fitDisplay.Text == "--" && vm.DCDCInputCurrent == "--", "0302/0303 current cleared when target changes");
         vm.DeviceAddress = "2";
     }
 
@@ -406,7 +518,8 @@ internal static class UiChecks
             () => (bool)Call(window, "CanSendParameterWrite")!, () => now);
         Set(window, "_parameterWrite", session);
         serial.SendBlocked = f => ((StandbyPeriodSession)Get(window, "_standbyPeriod")!).Blocks(f) ||
-            ((CurrentCalibrationSession)Get(window, "_currentCalibration")!).Blocks(f) || session.Blocks(f) ||
+            ((CurrentCalibrationSession)Get(window, "_currentCalibration")!).Blocks(f) ||
+            ((CurrentCalibrationSession)Get(window, "_feedbackCalibration")!).Blocks(f) || session.Blocks(f) ||
             ((OrdinaryQueryTracker)Get(window, "_ordinaryQueries")!).Blocks(f);
         Set(window, "_awaitingStackInfo", true); before = serial.Sent.Count;
         Call(window, "btn_SetLoadSequenceParams_Click", window, new RoutedEventArgs());
@@ -528,7 +641,9 @@ internal static class UiChecks
         Set(window, "_ordinaryQueries", new OrdinaryQueryTracker());
         Set(window, "_parameterWrite", new ParameterWriteSession(f => (bool)Call(window, "SendFrame", f)!, () => true));
         serial.SendBlocked = f => ((StandbyPeriodSession)Get(window, "_standbyPeriod")!).Blocks(f) ||
-            ((CurrentCalibrationSession)Get(window, "_currentCalibration")!).Blocks(f) || ((ParameterWriteSession)Get(window, "_parameterWrite")!).Blocks(f) ||
+            ((CurrentCalibrationSession)Get(window, "_currentCalibration")!).Blocks(f) ||
+            ((CurrentCalibrationSession)Get(window, "_feedbackCalibration")!).Blocks(f) ||
+            ((ParameterWriteSession)Get(window, "_parameterWrite")!).Blocks(f) ||
             ((OrdinaryQueryTracker)Get(window, "_ordinaryQueries")!).Blocks(f);
     }
 
@@ -780,24 +895,46 @@ internal static class UiChecks
         Select("BMS电池管理"); Save(root, "BMS缓存-离线验收.png");
         Select("电流设置");
         ((CurrentCalibrationSession)Get(window, "_currentCalibration")!).Reset();
-        Call(window, "RenderCurrentCalibration");
+        ((CurrentCalibrationSession)Get(window, "_feedbackCalibration")!).Reset();
+        Call(window, "RenderCalibrations");
         ((MainViewModel)window.DataContext).IsConnected = true;
         byte[] stackSample = new byte[26];
         stackSample[0] = 2; stackSample[1] = 0x0D; stackSample[2] = 0xA6; stackSample[4] = 69;
         stackSample[5] = 1; stackSample[8] = 118; stackSample[10] = 57;
         Call(window, "OnFrameReceived", ProtocolHandler.BuildRequestFrame(2, 0x87, stackSample));
         Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
-        var calibrationGroup = (FrameworkElement)window.FindName("grp_CurrentCalibration");
-        DependencyObject? calibrationScroll = calibrationGroup;
-        while (calibrationScroll != null && calibrationScroll is not ScrollViewer) calibrationScroll = VisualTreeHelper.GetParent(calibrationScroll);
-        if (calibrationScroll is ScrollViewer calibrationViewer && calibrationViewer.Content is Visual calibrationContent)
+        void ScrollToGroup(FrameworkElement group)
         {
-            calibrationViewer.ScrollToVerticalOffset(Math.Max(0, calibrationGroup.TransformToAncestor(calibrationContent).Transform(new Point(0, 0)).Y - 35));
-            root.UpdateLayout();
-            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
-            root.UpdateLayout();
+            DependencyObject? scroll = group;
+            while (scroll != null && scroll is not ScrollViewer) scroll = VisualTreeHelper.GetParent(scroll);
+            if (scroll is ScrollViewer viewer && viewer.Content is Visual content)
+            {
+                viewer.ScrollToVerticalOffset(Math.Max(0, group.TransformToAncestor(content).Transform(new Point(0, 0)).Y - 35));
+                root.UpdateLayout();
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+                root.UpdateLayout();
+            }
         }
+        ScrollToGroup((FrameworkElement)window.FindName("grp_CurrentCalibration"));
         Save(root, "输入拉载标定0302-离线验收.png");
+        ScrollToGroup((FrameworkElement)window.FindName("grp_FeedbackCalibration"));
+        Save(root, "输入反馈电流标定0303-离线验收.png");
+        // 整组单独呈现：1280×780视口放不下整组，状态行与说明在折叠线以下。
+        // 滚动容器内的子元素带视觉偏移，直接Render会得到空白，须经VisualBrush绘制。
+        var fitGroup = (FrameworkElement)window.FindName("grp_FeedbackCalibration");
+        fitGroup.UpdateLayout();
+        int groupWidth = Math.Max(1, (int)Math.Ceiling(fitGroup.ActualWidth));
+        int groupHeight = Math.Max(1, (int)Math.Ceiling(fitGroup.ActualHeight));
+        var groupBitmap = new RenderTargetBitmap(groupWidth, groupHeight, 96, 96, PixelFormats.Pbgra32);
+        var groupVisual = new DrawingVisual();
+        using (var groupDrawing = groupVisual.RenderOpen())
+        {
+            groupDrawing.DrawRectangle(Brushes.White, null, new Rect(0, 0, groupWidth, groupHeight));
+            groupDrawing.DrawRectangle(new VisualBrush(fitGroup), null, new Rect(0, 0, groupWidth, groupHeight));
+        }
+        groupBitmap.Render(groupVisual);
+        var groupEncoder = new PngBitmapEncoder(); groupEncoder.Frames.Add(BitmapFrame.Create(groupBitmap));
+        using var groupOutput = File.Create(Path.Combine(directory, "输入反馈电流标定0303-整组-离线验收.png")); groupEncoder.Save(groupOutput);
         Call(window, "OnFrameReceived", ProtocolHandler.BuildRequestFrame(2, 0xF2,
             Convert.FromHexString("060039017C007602A202A2000001")));
         Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);

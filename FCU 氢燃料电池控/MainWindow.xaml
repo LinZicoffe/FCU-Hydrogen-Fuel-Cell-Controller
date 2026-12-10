@@ -1357,6 +1357,51 @@
                                     <TextBlock Text="本参数只校正电流设定，不改变ADC检测值；写入后自动回读核对。重新拟合前请先恢复 k=1、b=0；不同输入电压的标定效果需分别验证。" TextWrapping="Wrap" Margin="4" Foreground="#666666" FontSize="12"/>
                                 </StackPanel>
                             </GroupBox>
+
+                            <!-- 0x0303输入反馈电流标定：校正FCU上报的IN-A反馈电流；与上方0x0302设定标定互不影响，两组串行占用通道。 -->
+                            <GroupBox Name="grp_FeedbackCalibration" Header="输入反馈电流标定（0x0303）" Style="{StaticResource ModernGroupBoxStyle}" Margin="0,0,0,15">
+                                <StackPanel>
+                                    <TextBlock Text="输入反馈电流标定（0x0303）" FontSize="16" FontWeight="SemiBold" Foreground="#1976D2" Margin="4,0,4,8"/>
+                                    <Border Background="#E3F2FD" CornerRadius="4" Padding="12,8" Margin="4,0,4,10">
+                                        <StackPanel>
+                                            <WrapPanel>
+                                                <TextBlock Text="当前输入电流（A）：" VerticalAlignment="Center" Margin="0,0,12,0" FontWeight="SemiBold"/>
+                                                <TextBlock Name="tbk_FeedbackCalibrationInputCurrent" FontSize="24" FontWeight="Bold" Foreground="#1976D2">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Text" Value="{Binding DCDCInputCurrent}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsConnected}" Value="False">
+                                                                    <Setter Property="Text" Value="--"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </WrapPanel>
+                                            <TextBlock Text="即FCU上报的DCDC输入电流（IN-A）；k、b非默认时该读数已含本组校正。拟合时须先恢复 k=1、b=0，以未校准读数为X、外部电流表实测为Y。"
+                                                       TextWrapping="Wrap" Foreground="#616161" Margin="0,4,0,0" FontSize="12"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <TextBlock Text="校准后输入电流(A) = k × 原始反馈电流(A) + b" TextWrapping="Wrap" Margin="4" FontWeight="SemiBold"/>
+                                    <TextBlock Text="填写反馈电流的拟合系数，固件在IN-A采样换算后统一生效并钳位0～50A；默认 k=1、b=0 表示不校准。仅电堆关机（OFF）可写入并保存，停止拉载不等于关机。" TextWrapping="Wrap" Margin="4,4,4,10" Foreground="#666666"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="1.5*"/><ColumnDefinition Width="1*"/></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                        <Label Grid.Row="0" Content="增益 k（无量纲）:" Style="{StaticResource LabelStyle}" Margin="4"/>
+                                        <TextBox Grid.Row="0" Grid.Column="1" Name="tbx_FeedbackCalibrationK" Text="1" Style="{StaticResource StandardTextBoxStyle}" Margin="4" ToolTip="必须为有限正数；支持小数点和科学计数法"/>
+                                        <Label Grid.Row="1" Content="偏移 b（A）:" Style="{StaticResource LabelStyle}" Margin="4"/>
+                                        <TextBox Grid.Row="1" Grid.Column="1" Name="tbx_FeedbackCalibrationB" Text="0" Style="{StaticResource StandardTextBoxStyle}" Margin="4" ToolTip="必须为有限数，允许负数；单位A，不是0.1A"/>
+                                    </Grid>
+                                    <WrapPanel HorizontalAlignment="Right" Margin="0,8,0,4">
+                                        <Button Name="btn_ReadFeedbackCalibration" Content="读取标定参数" Width="150" Margin="4" Style="{StaticResource StandardButtonStyle}" Click="btn_ReadFeedbackCalibration_Click"/>
+                                        <Button Name="btn_WriteFeedbackCalibration" Content="写入并固化标定" Width="170" Margin="4" Style="{StaticResource SuccessButtonStyle}" Click="btn_WriteFeedbackCalibration_Click"/>
+                                    </WrapPanel>
+                                    <TextBlock Name="tbk_FeedbackCalibrationStatus" Text="尚未读取输入反馈电流标定，输入框为默认值" Margin="4" TextWrapping="Wrap" Foreground="#1976D2"/>
+                                    <TextBlock Text="{Binding Text, ElementName=tbk_StackDataStatus}" Margin="4" TextWrapping="Wrap" Foreground="#666666"/>
+                                    <TextBlock Text="本参数校正FCU上报的输入电流及其功率，不改变电流设定，也不影响DCDC输出电流；写入后自动回读核对。重新拟合前请先恢复 k=1、b=0，避免二次叠加校准。" TextWrapping="Wrap" Margin="4" Foreground="#666666" FontSize="12"/>
+                                </StackPanel>
+                            </GroupBox>
                             <!-- 读取按钮 -->
                             <Button Name="btn_ReadLoadParams"
                                     Content="读取整套电流参数"
