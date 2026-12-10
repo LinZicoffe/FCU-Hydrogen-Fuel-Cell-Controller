@@ -186,8 +186,8 @@ namespace FCU_氢燃料电池控.Protocol
             // 字节7-8: DCDC输入电压
             data.DCDCInputVoltage = (ushort)((frame[offset + 7] << 8) | frame[offset + 8]);
 
-            // 字节9-10: DCDC输入电流
-            data.DCDCInputCurrent = (ushort)((frame[offset + 9] << 8) | frame[offset + 10]);
+            // 字节9-10: DCDC输入电流（下位机固定按2mΩ换算，1.5mΩ硬件由上位机按采样电阻规格折算为实际值）
+            data.DCDCInputCurrent = InputShuntScale.FromWire0P1((ushort)((frame[offset + 9] << 8) | frame[offset + 10]));
 
             // 字节11-12: DCDC输出电压
             data.DCDCOutputVoltage = (ushort)((frame[offset + 11] << 8) | frame[offset + 12]);
@@ -552,7 +552,8 @@ namespace FCU_氢燃料电池控.Protocol
                 for (int i = 0; i < count; i++)
                 {
                     int seqOffset = offset + i * 4;
-                    data.Currents[i] = (ushort)((frame[seqOffset] << 8) | frame[seqOffset + 1]);
+                    // 电流为下位机2mΩ口径，按采样电阻规格折算为界面实际电流；时间不换算。
+                    data.Currents[i] = InputShuntScale.FromWire0P1((ushort)((frame[seqOffset] << 8) | frame[seqOffset + 1]));
                     data.Times[i] = (ushort)((frame[seqOffset + 2] << 8) | frame[seqOffset + 3]);
                 }
             }
@@ -579,11 +580,12 @@ namespace FCU_氢燃料电池控.Protocol
                     out int offset, out int parameterDataLength) || parameterDataLength != 9)
                     return data;
 
-                data.PeakCurrent = (ushort)((frame[offset] << 8) | frame[offset + 1]);
+                // 峰值电流、电流步长为下位机2mΩ口径，按采样电阻规格折算为界面实际电流。
+                data.PeakCurrent = InputShuntScale.FromWire0P1((ushort)((frame[offset] << 8) | frame[offset + 1]));
                 data.LockFactor = (ushort)((frame[offset + 2] << 8) | frame[offset + 3]);
                 data.LockFlag = frame[offset + 4];
                 data.MinVoltage = (ushort)((frame[offset + 5] << 8) | frame[offset + 6]);
-                data.CurrentStep = (ushort)((frame[offset + 7] << 8) | frame[offset + 8]);
+                data.CurrentStep = InputShuntScale.FromWire0P1((ushort)((frame[offset + 7] << 8) | frame[offset + 8]));
             }
             catch
             {
@@ -642,12 +644,15 @@ namespace FCU_氢燃料电池控.Protocol
             int offset = 5; // 数据域起始位置
 
             data.CurrentSequence = frame[offset];
-            data.CurrentCurrent = (ushort)((frame[offset + 1] << 8) | frame[offset + 2]);
-            data.TargetCurrent = (ushort)((frame[offset + 3] << 8) | frame[offset + 4]);
+            // 电流与功率均为下位机2mΩ口径的输入侧数值，按采样电阻规格折算为实际值；电压不换算。
+            // TargetCurrent、LockCurrent 同为线上口径的设定值，一并折算：固件在这两个位置填的是
+            // 0x0502 的扫描峰值设定（peak_current）和锁定设定电流，不是时序表里的值。
+            data.CurrentCurrent = InputShuntScale.FromWire0P1((ushort)((frame[offset + 1] << 8) | frame[offset + 2]));
+            data.TargetCurrent = InputShuntScale.FromWire0P1((ushort)((frame[offset + 3] << 8) | frame[offset + 4]));
             data.CurrentVoltage = (ushort)((frame[offset + 5] << 8) | frame[offset + 6]);
-            data.CurrentPower = (ushort)((frame[offset + 7] << 8) | frame[offset + 8]);
-            data.MaxPower = (ushort)((frame[offset + 9] << 8) | frame[offset + 10]);
-            data.LockCurrent = (ushort)((frame[offset + 11] << 8) | frame[offset + 12]);
+            data.CurrentPower = InputShuntScale.FromWire0P1((ushort)((frame[offset + 7] << 8) | frame[offset + 8]));
+            data.MaxPower = InputShuntScale.FromWire0P1((ushort)((frame[offset + 9] << 8) | frame[offset + 10]));
+            data.LockCurrent = InputShuntScale.FromWire0P1((ushort)((frame[offset + 11] << 8) | frame[offset + 12]));
             data.LoadState = frame[offset + 13];
             return true;
         }

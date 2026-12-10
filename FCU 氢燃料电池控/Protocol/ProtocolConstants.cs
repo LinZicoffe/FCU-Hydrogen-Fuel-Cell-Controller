@@ -70,6 +70,38 @@ namespace FCU_氢燃料电池控.Protocol
             return true;
         }
 
+        /// <summary>输入电流采样电阻规格。下位机固定按 2mΩ 换算，1.5mΩ 硬件由上位机在收发两端换算。</summary>
+        public enum InputShuntMode
+        {
+            /// <summary>2mΩ：原有硬件，线上数值即实际电流。</summary>
+            Shunt2mOhm = 0,
+
+            /// <summary>1.5mΩ：同一线上数值对应的实际电流是 2mΩ 的 4/3。</summary>
+            Shunt1p5mOhm = 1
+        }
+
+        private static volatile InputShuntMode _inputShunt = InputShuntMode.Shunt2mOhm;
+
+        /// <summary>
+        /// 当前输入采样电阻规格，默认 2mΩ。输入拉载电流的收发换算（<c>InputShuntScale</c>）读本值；
+        /// 由界面经 <see cref="TrySetInputShunt"/> 修改，<c>InputShuntSettings</c> 负责本机保存。
+        /// </summary>
+        public static InputShuntMode InputShunt => _inputShunt;
+
+        /// <summary>
+        /// 切换输入采样电阻规格。只接受已定义的枚举值，其余保持原值并返回 false。
+        /// </summary>
+        public static bool TrySetInputShunt(InputShuntMode mode)
+        {
+            if (mode != InputShuntMode.Shunt2mOhm && mode != InputShuntMode.Shunt1p5mOhm)
+            {
+                return false;
+            }
+
+            _inputShunt = mode;
+            return true;
+        }
+
         #endregion
 
         #region 功能码定义

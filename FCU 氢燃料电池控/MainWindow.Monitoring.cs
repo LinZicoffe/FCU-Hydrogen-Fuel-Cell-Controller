@@ -11,8 +11,12 @@ namespace FCU_氢燃料电池控
         private volatile int _monitoringEpoch;
         private long? _lastStackInfoAt;
         private long? _lastLoadStatusAt;
+        /// <summary>最近一次 0xF2 上报的拉载状态码；0 表示尚未上报或未开始，断线、换目标后复位。</summary>
+        private byte _lastLoadState;
         private string? _stackInfoError;
         private string? _loadStatusError;
+        /// <summary>0xF2 超过这个时间没有更新就视为过期（拉载进行中固件每 500ms 上报一次）。</summary>
+        private const int LoadDataStaleAfterMs = 3000;
         private long StackDataStaleAfterMs => Math.Max(3000, (long)(_pollingTimer?.Interval.TotalMilliseconds ?? 500) * 3);
 
         /* ================ [偏差验证辅助] DCDC 电流显示侧修正 (2026-11-12, 仅显示不下发) ================
@@ -86,6 +90,7 @@ namespace FCU_氢燃料电池控
             _diagDoneForConnection = false;
             StopStackInfoLinkDiagnosis();
             _lastStackInfoAt = _lastLoadStatusAt = null;
+            _lastLoadState = 0;
             _stackInfoError = _loadStatusError = null;
             if (_viewModel != null)
             {
@@ -121,11 +126,11 @@ namespace FCU_氢燃料电池控
             }
             long stackLimit = StackDataStaleAfterMs;
             tbk_StackDataStatus.Text = Describe(_lastStackInfoAt, _stackInfoError, stackLimit);
-            tbk_LoadDataStatus.Text = Describe(_lastLoadStatusAt, _loadStatusError, 3000);
+            tbk_LoadDataStatus.Text = Describe(_lastLoadStatusAt, _loadStatusError, LoadDataStaleAfterMs);
             tbk_StackDataStatus.Foreground = _stackInfoError != null ||
                 (_lastStackInfoAt.HasValue && now - _lastStackInfoAt.Value > stackLimit) ? Brushes.DarkOrange : Brushes.Gray;
             tbk_LoadDataStatus.Foreground = _loadStatusError != null ||
-                (_lastLoadStatusAt.HasValue && now - _lastLoadStatusAt.Value > 3000) ? Brushes.DarkOrange : Brushes.Gray;
+                (_lastLoadStatusAt.HasValue && now - _lastLoadStatusAt.Value > LoadDataStaleAfterMs) ? Brushes.DarkOrange : Brushes.Gray;
         }
     }
 }

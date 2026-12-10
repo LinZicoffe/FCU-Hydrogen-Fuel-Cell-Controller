@@ -362,6 +362,42 @@
                                    TextWrapping="Wrap"
                                    Margin="0,0,0,8"/>
 
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="90"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="6"/>
+                                    <ColumnDefinition Width="56"/>
+                                </Grid.ColumnDefinitions>
+                                <Label Grid.Column="0" Content="采样电阻:" Style="{StaticResource LabelStyle}" FontSize="10"/>
+                                <hc:ComboBox Grid.Column="1"
+                                             Name="cbx_InputShuntMode"
+                                             SelectedIndex="0"
+                                             Height="32"
+                                             FontFamily="Microsoft YaHei UI, Segoe UI, Tahoma, sans-serif"
+                                             FontSize="10"
+                                             SelectionChanged="cbx_InputShuntMode_SelectionChanged"
+                                             ToolTip="电控板输入电流采样电阻规格。2mΩ 为原有硬件，不换算；1.5mΩ 时设定电流下发前乘 0.75，上报的输入电流和功率乘 4/3。选错会使实际电流偏差 25%～33%。">
+                                    <ComboBoxItem Content="2mΩ" Tag="Shunt2mOhm"/>
+                                    <ComboBoxItem Content="1.5mΩ" Tag="Shunt1p5mOhm"/>
+                                </hc:ComboBox>
+                                <Button Grid.Column="3"
+                                    Name="btn_ApplyInputShuntMode"
+                                    Content="应用"
+                                    Click="Btn_ApplyInputShuntMode_Click"
+                                    Style="{StaticResource StandardButtonStyle}"
+                                    Height="32"
+                                    Padding="0"
+                                    FontSize="12"/>
+                            </Grid>
+                            <!-- 常态文案与 MainWindow.InputShunt.cs 的 InputShuntHintNormal 相同（启动时即被覆盖，改动请两处同步）；
+                                 选中了未应用的规格时由同文件改为橙色提醒 -->
+                            <TextBlock Name="tbk_InputShuntHint" Text="按电控板规格选择，切换需确认并保存到本机。1.5mΩ 时设定电流下发前 ×0.75，上报的输入电流和功率 ×4/3；切换后请重新读取整套电流参数。"
+                                   FontSize="10"
+                                   Foreground="#757575"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8"/>
+
                             <Grid Margin="0,0,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -1314,6 +1350,14 @@
                 <hc:TabItem Header="电流设置">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
                         <StackPanel>
+                            <!-- 输入采样电阻规格常驻提示：1.5mΩ 时由 MainWindow.InputShunt.cs 改为橙色 -->
+                            <Border Name="bd_InputShuntBanner" CornerRadius="4" Padding="10,6"
+                                    Background="#F5F5F5" BorderBrush="#BDBDBD" BorderThickness="1"
+                                    Margin="0,0,0,10">
+                                <TextBlock Name="tbk_InputShuntModeBanner" TextWrapping="Wrap" FontWeight="SemiBold"
+                                           Foreground="#616161"
+                                           Text="输入采样电阻 2mΩ：设定电流和上报值均不换算"/>
+                            </Border>
                             <GroupBox Name="grp_CurrentCalibration" Header="输入拉载标定（0x0302）" Style="{StaticResource ModernGroupBoxStyle}" Margin="0,0,0,15">
                                 <StackPanel>
                                     <TextBlock Text="输入拉载标定（0x0302）" FontSize="16" FontWeight="SemiBold" Foreground="#1976D2" Margin="4,0,4,8"/>
@@ -1340,6 +1384,7 @@
                                     </Border>
                                     <TextBlock Text="实测输入电流(A) = k × 原始设定电流(A) + b" TextWrapping="Wrap" Margin="4" FontWeight="SemiBold"/>
                                     <TextBlock Text="填写测量曲线系数，固件自动反算补偿；默认 k=1、b=0 表示不补偿。仅电堆关机（OFF）可写入并保存，停止拉载不等于关机。" TextWrapping="Wrap" Margin="4,4,4,10" Foreground="#666666"/>
+                                    <TextBlock Name="tbk_CurrentCalibrationShuntHint" Text="当前采样电阻 2mΩ：k、b 原样写入下位机。" TextWrapping="Wrap" Margin="4,0,4,10" Foreground="#1976D2"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="1.5*"/><ColumnDefinition Width="1*"/></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -1385,6 +1430,8 @@
                                     </Border>
                                     <TextBlock Text="校准后输入电流(A) = k × 原始反馈电流(A) + b" TextWrapping="Wrap" Margin="4" FontWeight="SemiBold"/>
                                     <TextBlock Text="填写反馈电流的拟合系数，固件在IN-A采样换算后统一生效并钳位0～50A；默认 k=1、b=0 表示不校准。仅电堆关机（OFF）可写入并保存，停止拉载不等于关机。" TextWrapping="Wrap" Margin="4,4,4,10" Foreground="#666666"/>
+                                    <!-- 采样电阻口径说明：与 0x0302 组同一换算规则，文案由 MainWindow.InputShunt.cs 刷新 -->
+                                    <TextBlock Name="tbk_FeedbackCalibrationShuntHint" Text="当前采样电阻 2mΩ：k、b 原样写入下位机。" TextWrapping="Wrap" Margin="4,0,4,10" Foreground="#1976D2"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="1.5*"/><ColumnDefinition Width="1*"/></Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -1715,6 +1762,9 @@
 
                                     <!-- 电堆信息显示区 -->
                                     <TextBlock Name="tbk_StackDataStatus" Text="尚未收到当前设备的有效数据" TextWrapping="Wrap" Margin="4,0,4,8" Foreground="#666666"/>
+                                    <!-- 输入采样电阻口径：监控页的 DCDC 输入电流按所选规格显示，文案与颜色由 MainWindow.InputShunt.cs 刷新 -->
+                                    <TextBlock Name="tbk_MonitorInputShuntHint" Text="输入采样电阻 2mΩ：DCDC 输入电流按设备上报值显示，不换算" TextWrapping="Wrap" Margin="4,0,4,8" Foreground="#757575"
+                                               ToolTip="电控板输入采样电阻规格在左侧串口设置的「采样电阻」里选择并应用。DCDC 输入电流与钳表读数相差 25% 或 33% 时，先核对此项是否与电控板一致。"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="1*"/>

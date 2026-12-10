@@ -1,4 +1,5 @@
-﻿using System.IO.Ports;
+﻿using System.Collections.ObjectModel;
+using System.IO.Ports;
 using System.Reflection;
 using System.IO;
 using System.Windows;
@@ -41,6 +42,8 @@ internal static class UiChecks
         string responseWindowDir = Path.Combine(Path.GetTempPath(), "fcu-rw-ui-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(responseWindowDir);
         ResponseWindowSettings.StoragePath = Path.Combine(responseWindowDir, "shared-response-window.json");
+        string savedInputShuntPath = InputShuntSettings.StoragePath;
+        InputShuntSettings.StoragePath = Path.Combine(responseWindowDir, "input-shunt-mode.json");
         var app = new App(); app.InitializeComponent();
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var window = new MainWindow("离线回归");
@@ -53,6 +56,7 @@ internal static class UiChecks
         try
         {
             CheckResponseWindowOption(window);
+            CheckInputShuntOption(window, vm);
             Program.Check(mode.IsChecked != true && serial.Sent.Count == 0, "default cache UI sends no takeover");
             mode.IsChecked = true; // 离线选择，不触发实际串口。
             Port("COM1"); Set(window, "_isSerialOpen", true);
@@ -409,6 +413,7 @@ internal static class UiChecks
             CheckProbeRecovery(window, vm, serial);
             CheckMonitoring(window, vm);
             ControlSafetyChecks.Run();
+            CheckInputShuntCurrents(window, vm, serial);
             if (renderDirectory != null) RenderPages(window, renderDirectory);
         }
         finally
@@ -417,6 +422,8 @@ internal static class UiChecks
             window.Close();
             app.Shutdown();
             ResponseWindowSettings.StoragePath = savedResponseWindowPath;
+            InputShuntSettings.StoragePath = savedInputShuntPath;
+            ProtocolConstants.TrySetInputShunt(ProtocolConstants.InputShuntMode.Shunt2mOhm);
             ProtocolConstants.TrySetSharedResponseWindowMs(ProtocolConstants.SharedResponseWindowDefaultMs);
             try { Directory.Delete(responseWindowDir, true); } catch (IOException) { }
         }
@@ -443,6 +450,488 @@ internal static class UiChecks
         box.Text = "200";
         Call(window, "Btn_ApplyResponseWindow_Click", box, new RoutedEventArgs());
         Program.Check(ProtocolConstants.SharedResponseWindowMs == 200, "response window UI restores 200");
+    }
+
+    /// <summary>未连接串口时的采样电阻规格切换：未应用提醒、确认文案、保存、清空、取消与升级拦截。</summary>
+    private static void CheckInputShuntOption(MainWindow window, MainViewModel vm)
+    {
+        Program.Check(!(bool)Get(window, "_isSerialOpen")!, "input shunt option checks start disconnected");
+        var combo = (ComboBox)window.FindName("cbx_InputShuntMode");
+        var apply = (Button)window.FindName("btn_ApplyInputShuntMode");
+        var banner = (TextBlock)window.FindName("tbk_InputShuntModeBanner");
+        var bannerBorder = (Border)window.FindName("bd_InputShuntBanner");
+        var hint = (TextBlock)window.FindName("tbk_CurrentCalibrationShuntHint");
+        var sideHint = (TextBlock)window.FindName("tbk_InputShuntHint");
+        var monitorHint = (TextBlock)window.FindName("tbk_MonitorInputShuntHint");
+        var peak = (TextBox)window.FindName("tbx_LoadPeakCurrent");
+        var step = (TextBox)window.FindName("tbx_LoadCurrentStep");
+        var target = (TextBox)window.FindName("tbx_TargetCurrent");
+        var seqCurrent = (TextBox)window.FindName("tbx_Seq1_Current");
+        var seqTime = (TextBox)window.FindName("tbx_Seq1_Time");
+        var kInput = (TextBox)window.FindName("tbx_CurrentCalibrationK");
+        var bInput = (TextBox)window.FindName("tbx_CurrentCalibrationB");
+        var calStatus = (TextBlock)window.FindName("tbk_CurrentCalibrationStatus");
+        // 0x0303 反馈电流标定与 0x0302 共用采样电阻换算和切换清空，口径说明、输入框各自独立。
+        var fitHint = (TextBlock)window.FindName("tbk_FeedbackCalibrationShuntHint");
+        var fitK = (TextBox)window.FindName("tbx_FeedbackCalibrationK");
+        var fitB = (TextBox)window.FindName("tbx_FeedbackCalibrationB");
+        var fitStatus = (TextBlock)window.FindName("tbk_FeedbackCalibrationStatus");
+        string savedFitK = fitK.Text, savedFitB = fitB.Text;
+        var inputOffset = (TextBox)window.FindName("tbx_DCDCInputCurrentOffset");
+        var recipeCurrent = (TextBox)window.FindName("tbx_RecipeSeq1_Current");
+        string savedPeak = peak.Text, savedStep = step.Text, savedTarget = target.Text;
+        string savedSeqCurrent = seqCurrent.Text, savedSeqTime = seqTime.Text;
+        string savedK = kInput.Text, savedB = bInput.Text, savedOffset = inputOffset.Text, savedRecipe = recipeCurrent.Text;
+        string savedSideHint = sideHint.Text, savedMonitorHint = monitorHint.Text;
+        string[] loadFields = { "tbk_LoadCurrentCurrent", "tbk_LoadTargetCurrent", "tbk_LoadCurrentPower", "tbk_LoadMaxPower", "tbk_LoadLockCurrent" };
+        string[] savedLoadFields = loadFields.Select(name => ((TextBlock)window.FindName(name)).Text).ToArray();
+        var powerValues = (ObservableCollection<double>)Get(window, "_inputPowerValues")!;
+        var two = ProtocolConstants.InputShuntMode.Shunt2mOhm;
+        var oneAndHalf = ProtocolConstants.InputShuntMode.Shunt1p5mOhm;
+        var orange = Color.FromRgb(0xE6, 0x51, 0x00);
+        string Text(string name) => ((TextBlock)window.FindName(name)).Text;
+        string SeqText(int index) => ((TextBox)window.FindName($"tbx_Seq{index}_Current")).Text;
+        void ClickApply() => apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        Program.Check(combo.SelectedIndex == 0 && ProtocolConstants.InputShunt == two && banner.Text.Contains("2mΩ") &&
+            hint.Text.Contains("2mΩ") && monitorHint.Text.Contains("2mΩ") && !sideHint.Text.Contains("尚未生效") &&
+            fitHint.Text.Contains("2mΩ") && fitHint.Text.Contains("反馈电流标定"),
+            "input shunt UI starts at 2mOhm without conversion");
+
+        // 只选不应用：提醒尚未生效，运行值和各处提示仍是 2mΩ。
+        combo.SelectedIndex = 1;
+        Program.Check(sideHint.Text.Contains("尚未生效") && sideHint.Text.Contains("1.5mΩ") &&
+            ((SolidColorBrush)sideHint.Foreground).Color == orange && ProtocolConstants.InputShunt == two &&
+            banner.Text.Contains("2mΩ") && monitorHint.Text.Contains("2mΩ") && hint.Text.Contains("2mΩ") &&
+            fitHint.Text.Contains("2mΩ"),
+            "selecting a shunt without applying only flags it as not yet active");
+
+        int prompts = 0;
+        string? message = null;
+        Set(window, "_inputShuntConfirm", (Func<string, string, bool>)((_, text) => { prompts++; message = text; return false; }));
+        fitK.Text = "0.9712"; fitB.Text = "-0.2675";
+        powerValues.Add(7.0);
+        ClickApply();
+        Program.Check(message != null && message.Contains("1.5mΩ") && message.Contains("0.75") &&
+            message.Contains("选错会使实际电流偏差") && message.Contains("重新标定") && message.Contains("标定 k、b") &&
+            message.Contains("0x0302") && message.Contains("0x0303") &&
+            message.Contains("连接设备后请先读取整套电流参数") && !message.Contains("正在拉载"),
+                "shunt change confirm states the effect, the wrong-spec risk, the recalibration of both calibration groups and what is cleared");
+        Program.Check(message!.Contains("等旧口径读数"), "shunt change confirm says stale readings are cleared as well");
+        Program.Check(ProtocolConstants.InputShunt == two && combo.SelectedIndex == 0 && sideHint.Text == savedSideHint &&
+            peak.Text == savedPeak && step.Text == savedStep && target.Text == savedTarget && seqCurrent.Text == savedSeqCurrent &&
+            kInput.Text == savedK && bInput.Text == savedB && inputOffset.Text == savedOffset && recipeCurrent.Text == savedRecipe &&
+            fitK.Text == "0.9712" && fitB.Text == "-0.2675" &&
+            loadFields.Select((name, i) => Text(name) == savedLoadFields[i]).All(equal => equal) && powerValues.Count == 1 &&
+            vm.StatusMessage.Contains("已取消切换"),
+            "cancelling the shunt change keeps 2mOhm, the selection and every setting");
+
+        // 设备处于拉载流程中（进行中、暂停、锁定成功，且 0xF2 上报未过期）：弹窗追加一句说明。
+        var savedLoadStatusAt = Get(window, "_lastLoadStatusAt");
+        foreach (var state in new byte[] { 0x01, 0x03, 0x05 })
+        {
+            // 每次点击前都刷新上报时间：新鲜度窗口只有 3 秒，避免机器偶发卡顿造成误报。
+            Set(window, "_lastLoadStatusAt", Environment.TickCount64);
+            Set(window, "_lastLoadState", state); combo.SelectedIndex = 1; ClickApply();
+            Program.Check(message!.Contains("设备处于拉载流程中"), $"shunt change confirm warns while the load is in state 0x{state:X2}");
+        }
+        // 拉载已结束，或 0xF2 已过期（超过 3 秒没有上报）：不再出现。
+        Set(window, "_lastLoadState", (byte)0x02); combo.SelectedIndex = 1; ClickApply();
+        Program.Check(!message!.Contains("拉载流程"), "shunt change confirm has no loading warning after the load finished");
+        Set(window, "_lastLoadState", (byte)0x01); Set(window, "_lastLoadStatusAt", Environment.TickCount64 - 4000);
+        combo.SelectedIndex = 1; ClickApply();
+        Program.Check(!message!.Contains("拉载流程"), "shunt change confirm drops the loading warning once the load report is stale");
+        Set(window, "_lastLoadState", (byte)0);
+        Set(window, "_lastLoadStatusAt", savedLoadStatusAt);
+
+        // 固件升级进行中：不允许切换，也不弹确认。
+        prompts = 0;
+        Set(window, "_upgradePrecheckMode", true);
+        combo.SelectedIndex = 1; ClickApply();
+        Program.Check(prompts == 0 && ProtocolConstants.InputShunt == two && combo.SelectedIndex == 0 &&
+            vm.StatusMessage.Contains("固件升级操作进行中"), "shunt change is refused while a firmware upgrade is busy");
+        Set(window, "_upgradePrecheckMode", false);
+
+        // 确认切换：保存，并清空界面上所有旧口径的电流值。
+        peak.Text = "12.5"; step.Text = "0.3"; target.Text = "20.0";
+        for (int i = 1; i <= 15; i++) ((TextBox)window.FindName($"tbx_Seq{i}_Current")).Text = (i / 10.0).ToString("0.0");
+        kInput.Text = "1.2"; bInput.Text = "-0.5"; inputOffset.Text = "0.3"; recipeCurrent.Text = "45.6";
+        fitK.Text = "0.9712"; fitB.Text = "-0.2675";
+        ((TextBox)window.FindName("tbx_RecipeSeq15_Current")).Text = "9.9";
+        foreach (string name in loadFields) ((TextBlock)window.FindName(name)).Text = "12.3";
+        vm.DCDCInputCurrent = "12.3";
+            Set(window, "_currentInputCurrent", 12.3); Set(window, "_currentInputVoltage", 10.0);
+            powerValues.Clear(); powerValues.Add(123.0);
+        Set(window, "_inputShuntConfirm", (Func<string, string, bool>)((_, _) => true));
+        combo.SelectedIndex = 1; ClickApply();
+        Program.Check(ProtocolConstants.InputShunt == oneAndHalf && combo.SelectedIndex == 1 &&
+            File.ReadAllText(InputShuntSettings.StoragePath).Contains("Shunt1p5mOhm"),
+            "confirmed shunt change applies and saves 1.5mOhm");
+        Program.Check(vm.StatusMessage.Contains("已切换为 1.5mΩ") && vm.StatusMessage.Contains("已保存到本机") &&
+            vm.StatusMessage.Contains("连接设备后请先读取整套电流参数"),
+            "shunt change status names the new spec, the save and the reread reminder");
+        bool rowsCleared = peak.Text == "" && step.Text == "" && target.Text == "";
+        for (int i = 1; i <= 15; i++) if (SeqText(i) != "") rowsCleared = false;
+        Program.Check(rowsCleared && seqTime.Text == savedSeqTime, "shunt change clears every current setpoint row but keeps times");
+        Program.Check(kInput.Text == "" && bInput.Text == "" && calStatus.Text.Contains("重新读取"),
+            "shunt change clears stale calibration k/b and asks to reread");
+        Program.Check(fitK.Text == "" && fitB.Text == "" && fitStatus.Text.Contains("重新读取"),
+            "shunt change also clears the 0x0303 calibration k/b and asks to reread");
+        Program.Check(inputOffset.Text == "0", "shunt change resets the typed input current offset");
+        Program.Check(loadFields.All(name => Text(name) == "--"), "shunt change blanks the load status currents and power");
+        Program.Check(Enumerable.Range(1, 15).All(i => ((TextBox)window.FindName($"tbx_RecipeSeq{i}_Current")).Text == "0"),
+            "shunt change zeroes the hidden recipe currents");
+        Program.Check(vm.DCDCInputCurrent == "--" && (double)Get(window, "_currentInputCurrent")! == 0 &&
+            (double)Get(window, "_currentInputVoltage")! == 0 && powerValues.Count == 0,
+            "shunt change blanks the monitor reading and the power chart history");
+        Program.Check(banner.Text.Contains("1.5mΩ") && banner.Text.Contains("0.75") && hint.Text.Contains("0.75") &&
+            hint.Text.Contains("重新标定") && ((SolidColorBrush)bannerBorder.BorderBrush).Color == Color.FromRgb(0xFF, 0x98, 0x00),
+            "shunt change switches the current-settings banner and calibration hint to 1.5mOhm");
+        Program.Check(fitHint.Text.Contains("1.5mΩ") && fitHint.Text.Contains("0.75") && fitHint.Text.Contains("重新标定") &&
+            fitHint.Text.Contains("反馈电流标定"),
+            "shunt change gives the 0x0303 calibration the same 1.5mOhm rule as 0x0302");
+        Program.Check(monitorHint.Text.Contains("1.5mΩ") && monitorHint.Text.Contains("4/3") &&
+            ((SolidColorBrush)monitorHint.Foreground).Color == orange && sideHint.Text == savedSideHint,
+            "shunt change marks the monitoring page and clears the pending hint");
+
+        seqCurrent.Text = "5.0"; fitK.Text = "1";
+        prompts = 0;
+        Set(window, "_inputShuntConfirm", (Func<string, string, bool>)((_, _) => { prompts++; return true; }));
+        ClickApply();
+        Program.Check(prompts == 0 && ProtocolConstants.InputShunt == oneAndHalf && seqCurrent.Text == "5.0" && fitK.Text == "1",
+            "applying the already active shunt neither prompts nor clears settings");
+
+        combo.SelectedIndex = 0; ClickApply();
+        Program.Check(ProtocolConstants.InputShunt == two && File.ReadAllText(InputShuntSettings.StoragePath).Contains("Shunt2mOhm") &&
+            ((SolidColorBrush)bannerBorder.BorderBrush).Color == Color.FromRgb(0xBD, 0xBD, 0xBD) &&
+            monitorHint.Text == savedMonitorHint && vm.StatusMessage.Contains("已切换为 2mΩ") && fitHint.Text.Contains("2mΩ"),
+            "switching back restores and saves 2mOhm with the neutral banner and monitor note");
+
+        // 保存失败：规格本次仍生效，状态栏如实说明未保存。
+        string livePath = InputShuntSettings.StoragePath;
+        string blocker = Path.Combine(Path.GetDirectoryName(livePath)!, "blocked");
+        File.WriteAllText(blocker, "not a directory");
+        InputShuntSettings.StoragePath = Path.Combine(blocker, "input-shunt-mode.json");
+        try
+        {
+            combo.SelectedIndex = 1; ClickApply();
+            Program.Check(ProtocolConstants.InputShunt == oneAndHalf && vm.StatusMessage.Contains("已切换为 1.5mΩ") &&
+                vm.StatusMessage.Contains("保存失败") && !vm.StatusMessage.Contains("已保存到本机"),
+                "shunt change stays effective when saving fails and the status says so");
+        }
+        finally
+        {
+            File.Delete(blocker);
+            InputShuntSettings.StoragePath = livePath;
+            ProtocolConstants.TrySetInputShunt(two);
+        }
+
+        Set(window, "_inputShuntConfirm", null);
+        peak.Text = savedPeak; step.Text = savedStep; target.Text = savedTarget; seqCurrent.Text = savedSeqCurrent;
+        kInput.Text = savedK; bInput.Text = savedB; inputOffset.Text = savedOffset; recipeCurrent.Text = savedRecipe;
+        fitK.Text = savedFitK; fitB.Text = savedFitB;
+        for (int i = 0; i < loadFields.Length; i++) ((TextBlock)window.FindName(loadFields[i])).Text = savedLoadFields[i];
+        powerValues.Clear();
+        Call(window, "RenderInputShuntMode");
+    }
+
+    /// <summary>已连接时的 1.5mΩ 收发换算、标定 b 换算，以及切换后的自动重读。</summary>
+    private static void CheckInputShuntCurrents(MainWindow window, MainViewModel vm, FakeSerial serial)
+    {
+        void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+        void Receive(byte function, byte[] data)
+        {
+            Call(window, "OnFrameReceived", ProtocolHandler.BuildRequestFrame(2, function, data)); Pump();
+        }
+        /* 发送会经 OnFrameSent 推进共享门禁；每次主动发送前把门禁复位到可发送状态。 */
+        void Ready()
+        {
+            Set(window, "_lastSharedSetAt", -3001L); Set(window, "_lastParameterReadAt", -3001L);
+            Set(window, "_awaitingStackInfo", false);
+        }
+        string Text(string name) => ((TextBlock)window.FindName(name)).Text;
+        var combo = (ComboBox)window.FindName("cbx_InputShuntMode");
+        var apply = (Button)window.FindName("btn_ApplyInputShuntMode");
+        var peak = (TextBox)window.FindName("tbx_LoadPeakCurrent");
+        var step = (TextBox)window.FindName("tbx_LoadCurrentStep");
+        var seqCurrent = (TextBox)window.FindName("tbx_Seq1_Current");
+        var seqTime = (TextBox)window.FindName("tbx_Seq1_Time");
+        var oneAndHalf = ProtocolConstants.InputShuntMode.Shunt1p5mOhm;
+        var two = ProtocolConstants.InputShuntMode.Shunt2mOhm;
+        // 用可控时钟的写入会话避免真实等待迟到ACK静默窗口；每次写入后直接复位。
+        long now = 10000;
+        var writes = new ParameterWriteSession(f => (bool)Call(window, "SendFrame", f)!, () => true, () => now);
+        var calibration = (CurrentCalibrationSession)Get(window, "_currentCalibration")!;
+        var kInput = (TextBox)window.FindName("tbx_CurrentCalibrationK");
+        var bInput = (TextBox)window.FindName("tbx_CurrentCalibrationB");
+        var calStatus = (TextBlock)window.FindName("tbk_CurrentCalibrationStatus");
+        // 0x0303 反馈电流标定：与 0x0302 走同一条采样电阻换算，输入框和会话各自独立。
+        var feedback = (CurrentCalibrationSession)Get(window, "_feedbackCalibration")!;
+        var fitK = (TextBox)window.FindName("tbx_FeedbackCalibrationK");
+        var fitB = (TextBox)window.FindName("tbx_FeedbackCalibrationB");
+        var fitStatus = (TextBlock)window.FindName("tbk_FeedbackCalibrationStatus");
+        var inputOffset = (TextBox)window.FindName("tbx_DCDCInputCurrentOffset");
+        var powerValues = (ObservableCollection<double>)Get(window, "_inputPowerValues")!;
+        var timeValues = (ObservableCollection<DateTime>)Get(window, "_timeValues")!;
+        // 记录进入本段时的界面与监控状态，结束时恢复，供随后的可选呈现从干净状态开始。
+        string savedPeak = peak.Text, savedStep = step.Text, savedSeqCurrent = seqCurrent.Text, savedSeqTime = seqTime.Text;
+        string savedDcdcCurrent = vm.DCDCInputCurrent, savedOffset = inputOffset.Text;
+        double savedCurrent = (double)Get(window, "_currentInputCurrent")!, savedVoltage = (double)Get(window, "_currentInputVoltage")!;
+        int savedPowerPoints = powerValues.Count, savedTimePoints = timeValues.Count;
+        try
+        {
+            Call(window, "ResetFirmwareMainSession");
+            Set(window, "_isSerialOpen", true); vm.IsConnected = true; vm.DeviceAddress = "2";
+            Set(window, "_parameterWrite", writes);
+            // 查询跟踪器同样用可控时钟：切换规格后界面大面积重绘，真实时钟下重绘一旦超过应答窗口，
+            // 刚发出的整组重读会被定时器判成超时并点亮迟到应答窗口，紧接着的操作就会被门禁间歇性拒绝。
+            Set(window, "_ordinaryQueries", new OrdinaryQueryTracker(() => now));
+            serial.SendBlocked = f => ((StandbyPeriodSession)Get(window, "_standbyPeriod")!).Blocks(f) ||
+                ((CurrentCalibrationSession)Get(window, "_currentCalibration")!).Blocks(f) ||
+                ((CurrentCalibrationSession)Get(window, "_feedbackCalibration")!).Blocks(f) || writes.Blocks(f) ||
+                ((OrdinaryQueryTracker)Get(window, "_ordinaryQueries")!).Blocks(f);
+            serial.OnSend = f => Call(window, "OnFrameSent", f);
+            serial.FailSend = false; serial.Sent.Clear();
+
+            // 已连接时切换：清空旧口径设定值，并自动重读整套电流参数。
+            Set(window, "_inputShuntConfirm", (Func<string, string, bool>)((_, _) => true));
+            combo.SelectedIndex = 1; apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(ProtocolConstants.InputShunt == oneAndHalf && serial.Sent.Count == 3 &&
+                serial.Sent.All(f => f[3] == 0x0A) && serial.Sent.Select(f => f[6]).SequenceEqual(new byte[] { 1, 2, 3 }),
+                "shunt change on an open port rereads the whole current parameter set");
+            Program.Check(peak.Text == "" && step.Text == "" && seqCurrent.Text == "", "shunt change clears stale setpoints before rereading");
+            byte[] sequenceBack = { 5, 1, 0, 0x01, 0x2C, 0x00, 0x64 };
+            byte[] controlBack = { 5, 2, 0, 0x01, 0x2C, 0x03, 0xE8, 1, 0x00, 0x50, 0x00, 0x05 };
+            byte[] startupBack = { 5, 3, 0, 3, 0x00, 0x0F, 0x00, 0x3C };
+            Receive(0x8A, sequenceBack); Receive(0x8A, controlBack); Receive(0x8A, startupBack);
+            Program.Check(seqCurrent.Text == (40.0).ToString("0.0") && peak.Text == (40.0).ToString("0.0") &&
+                step.Text == (0.7).ToString("0.0") &&
+                ((TextBox)window.FindName("tbx_LoadMinVoltage")).Text == (8.0).ToString("0.0") &&
+                ((TextBox)window.FindName("tbx_LoadLockFactor")).Text == (1.000).ToString("0.000"),
+                "1.5mOhm readback shows actual amps for sequence, peak and step but not voltage or lock factor");
+
+            // 下发：时序表。
+            seqCurrent.Text = "40.0"; seqTime.Text = "1.00";
+            Ready(); Call(window, "btn_SetLoadSequenceParams_Click", window, new RoutedEventArgs());
+            byte[] sent = serial.Sent[^1];
+            Program.Check(sent[3] == 0x04 && sent[7] == 1 && sent[8] == 0x01 && sent[9] == 0x2C && sent[10] == 0x00 && sent[11] == 0x64,
+                "1.5mOhm sequence write sends 40.0A as wire 30.0A");
+            writes.Reset(); now += 3000;
+            seqCurrent.Text = "66.8"; int before = serial.Sent.Count; Ready();
+            Call(window, "btn_SetLoadSequenceParams_Click", window, new RoutedEventArgs());
+            Program.Check(serial.Sent.Count == before && !writes.IsBusy, "1.5mOhm sequence rejects 66.8A");
+            seqCurrent.Text = "66.7"; Ready();
+            Call(window, "btn_SetLoadSequenceParams_Click", window, new RoutedEventArgs());
+            Program.Check(serial.Sent.Count == before + 1 && serial.Sent[^1][8] == 0x01 && serial.Sent[^1][9] == 0xF4,
+                "1.5mOhm sequence sends 66.7A as the firmware limit 50.0A");
+            writes.Reset(); now += 3000;
+
+            // 下发：运行参数（峰值电流、电流步长）。
+            peak.Text = "40.0";
+            ((TextBox)window.FindName("tbx_LoadLockFactor")).Text = "0.900";
+            ((TextBox)window.FindName("tbx_LoadMinVoltage")).Text = "8.0";
+            step.Text = "0.5";
+            ((CheckBox)window.FindName("chk_LoadLockFlag")).IsChecked = false;
+            Ready(); before = serial.Sent.Count;
+            Call(window, "btn_SetLoadControlParams_Click", window, new RoutedEventArgs());
+            sent = serial.Sent[^1];
+            Program.Check(serial.Sent.Count == before + 1 && sent[3] == 0x04 && sent[5] == 0x05 && sent[6] == 0x02 &&
+                sent[7] == 0x01 && sent[8] == 0x2C && sent[9] == 0x03 && sent[10] == 0x84 && sent[11] == 0x00 &&
+                sent[12] == 0x00 && sent[13] == 0x50 && sent[14] == 0x00 && sent[15] == 0x04,
+                "1.5mOhm control write scales peak 40.0A and step 0.5A but leaves lock factor and voltage");
+            writes.Reset(); now += 3000;
+            peak.Text = "66.8"; before = serial.Sent.Count; Ready();
+            Call(window, "btn_SetLoadControlParams_Click", window, new RoutedEventArgs());
+            Program.Check(serial.Sent.Count == before && !writes.IsBusy, "1.5mOhm control write rejects 66.8A");
+            peak.Text = "66.7"; Ready();
+            Call(window, "btn_SetLoadControlParams_Click", window, new RoutedEventArgs());
+            Program.Check(serial.Sent.Count == before + 1 && serial.Sent[^1][7] == 0x01 && serial.Sent[^1][8] == 0xF4,
+                "1.5mOhm control write sends 66.7A as the firmware limit 50.0A");
+            writes.Reset(); now += 3000;
+
+            // 下发：手动目标电流。
+            var target = (TextBox)window.FindName("tbx_TargetCurrent"); target.Text = "40.0";
+            Ready(); before = serial.Sent.Count;
+            Call(window, "btn_LoadSetCurrent_Click", window, new RoutedEventArgs());
+            sent = serial.Sent[^1];
+            Program.Check(serial.Sent.Count == before + 1 && sent[3] == 0x04 && sent[5] == 0x05 && sent[6] == 0x04 &&
+                sent[7] == 0x15 && sent[8] == 0x01 && sent[9] == 0x2C,
+                "1.5mOhm manual target sends 40.0A as wire 30.0A");
+            Receive(0x82, new byte[] { 0 });
+            Program.Check(Get(window, "_pendingLoadManualCmd") == null, "1.5mOhm manual target completes on 0x82");
+            target.Text = "66.8"; before = serial.Sent.Count; Ready();
+            Call(window, "btn_LoadSetCurrent_Click", window, new RoutedEventArgs());
+            Program.Check(serial.Sent.Count == before && Get(window, "_pendingLoadManualCmd") == null,
+                "1.5mOhm manual target rejects 66.8A without a pending command");
+            target.Text = "66.7"; before = serial.Sent.Count; Ready();
+            Call(window, "btn_LoadSetCurrent_Click", window, new RoutedEventArgs());
+            Program.Check(serial.Sent.Count == before + 1 && serial.Sent[^1][8] == 0x01 && serial.Sent[^1][9] == 0xF4,
+                "1.5mOhm manual target sends 66.7A as the firmware limit 50.0A");
+            Receive(0x82, new byte[] { 0 });
+
+            // 上报：电堆信息（监控页、标定页读数、功率图共用）与拉载状态。
+            byte[] stack = new byte[26]; stack[8] = 100; stack[9] = 0x01; stack[10] = 0x2C; stack[14] = 99;
+            Receive(0x87, stack);
+            Program.Check(vm.DCDCInputCurrent == (40.0).ToString("F1") && vm.DCDCOutputCurrent == (9.9).ToString("F1") &&
+                (double)Get(window, "_currentInputCurrent")! == 40.0 && (double)Get(window, "_currentInputVoltage")! == 10.0,
+                "1.5mOhm monitoring shows actual input current for display and the power chart");
+            byte[] load = new byte[14];
+            load[1] = 0x01; load[2] = 0x2C; load[3] = 0x01; load[4] = 0x7C; load[5] = 0x00; load[6] = 0x64;
+            load[7] = 0x0B; load[8] = 0xB8; load[9] = 0x0B; load[10] = 0xB8; load[11] = 0x00; load[12] = 0x96; load[13] = 0x05;
+            Receive(0xF2, load);
+            Program.Check(Text("tbk_LoadCurrentCurrent") == (40.0).ToString("F1") &&
+                Text("tbk_LoadTargetCurrent") == (50.7).ToString("F1") &&
+                Text("tbk_LoadCurrentVoltage") == (10.0).ToString("F1") &&
+                Text("tbk_LoadCurrentPower") == (400.0).ToString("F1") &&
+                Text("tbk_LoadMaxPower") == (400.0).ToString("F1") &&
+                Text("tbk_LoadLockCurrent") == (20.0).ToString("F1"),
+                "1.5mOhm load status scales input current and power but not voltage");
+            // 0xF2 的状态码（锁定成功）进入拉载状态记录，供切换确认弹窗判断设备是否处于拉载流程中。
+            Program.Check((byte)Get(window, "_lastLoadState")! == 0x05, "load status report records the load state for the shunt confirm");
+
+            // 标定：界面 b=-4 → 线上 b=-3，回读仍显示 -4。
+            var wireCal = new FCU_氢燃料电池控.Models.CurrentCalibration(1, -3);
+            kInput.Text = "1"; bInput.Text = "-4"; Ready();
+            ((Button)window.FindName("btn_WriteCurrentCalibration")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(serial.Sent[^1].SequenceEqual(CurrentCalibrationProtocol.Write(2, wireCal)),
+                "1.5mOhm calibration writes b=-4 as wire b=-3");
+            Receive(0x82, new byte[] { 0 });
+            Receive(0x8A, new byte[] { 3, 2, 0 }.Concat(CurrentCalibrationProtocol.Write(2, wireCal)[7..15]).ToArray());
+            Program.Check(calibration.Verified && kInput.Text == "1" && bInput.Text == "-4",
+                "1.5mOhm calibration readback shows b in actual amps");
+            kInput.Text = "1"; bInput.Text = "0";
+
+            // 0x0303 反馈电流标定与 0x0302 同一换算：界面 b=-4 → 线上 b=-3（k 不变），回读还原为 -4；两组输入框和会话互不干扰。
+            int loadEpoch = calibration.Epoch;
+            fitK.Text = "0.9712"; fitB.Text = "-4"; Ready();
+            ((Button)window.FindName("btn_WriteFeedbackCalibration")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var fitWire = new FCU_氢燃料电池控.Models.CurrentCalibration(0.9712f, -3);
+            Program.Check(serial.Sent[^1].SequenceEqual(CurrentCalibrationProtocol.Write(2, fitWire, CurrentCalibrationDefinition.Feedback)),
+                "1.5mOhm feedback calibration writes b=-4 as wire b=-3 with the 0x0303 id");
+            Receive(0x82, new byte[] { 0 });
+            Receive(0x8A, new byte[] { 3, 3, 0 }.Concat(CurrentCalibrationProtocol.Write(2, fitWire, CurrentCalibrationDefinition.Feedback)[7..15]).ToArray());
+            // G9 显示保证 float32 往返：k 按数值比较，b=-4 可精确表示才按字符串比较。
+            Program.Check(feedback.Verified && float.Parse(fitK.Text, System.Globalization.CultureInfo.InvariantCulture) == 0.9712f &&
+                fitB.Text == "-4" && kInput.Text == "1" && bInput.Text == "0" && calibration.Epoch == loadEpoch,
+                "1.5mOhm feedback calibration readback shows b in actual amps and leaves 0x0302 boxes untouched");
+            fitK.Text = "1"; fitB.Text = "0";
+
+            // 切回 2mΩ：设备刚上报锁定成功，弹窗带「设备处于拉载流程中」；再次清空并重读。
+            // 监控读数、功率图、拉载状态面板、输入偏差、两组标定框里的旧口径值全部置空。
+            peak.Text = "40.0"; seqCurrent.Text = "40.0";
+            inputOffset.Text = "0.3"; fitK.Text = "0.9712"; fitB.Text = "-0.2675";
+            powerValues.Add(400.0);
+            Receive(0xF2, load);
+            string? switchBackMessage = null;
+            Set(window, "_inputShuntConfirm", (Func<string, string, bool>)((_, text) => { switchBackMessage = text; return true; }));
+            before = serial.Sent.Count;
+            combo.SelectedIndex = 0; apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(switchBackMessage != null && switchBackMessage.Contains("设备处于拉载流程中"),
+                "shunt change confirm warns while the device reports an active load");
+            Program.Check(ProtocolConstants.InputShunt == two && serial.Sent.Count == before + 3 &&
+                serial.Sent.TakeLast(3).All(f => f[3] == 0x0A) &&
+                serial.Sent.TakeLast(3).Select(f => f[6]).SequenceEqual(new byte[] { 1, 2, 3 }),
+                "switching back to 2mOhm rereads the current parameters again");
+            Program.Check(peak.Text == "" && seqCurrent.Text == "", "switching back also clears stale setpoints");
+            Program.Check(vm.DCDCInputCurrent == "--" && (double)Get(window, "_currentInputCurrent")! == 0 && powerValues.Count == 0 &&
+                inputOffset.Text == "0" && kInput.Text == "" && bInput.Text == "" && calStatus.Text.Contains("重新读取") &&
+                fitK.Text == "" && fitB.Text == "" && fitStatus.Text.Contains("重新读取") &&
+                Get(window, "_lastStackInfoAt") == null && Text("tbk_StackDataStatus").Contains("尚未收到") &&
+                new[] { "tbk_LoadCurrentCurrent", "tbk_LoadTargetCurrent", "tbk_LoadCurrentPower", "tbk_LoadMaxPower", "tbk_LoadLockCurrent" }
+                    .All(name => Text(name) == "--"),
+                "switching shunt blanks monitor readings, load status currents, the chart, the typed offset and calibration boxes");
+            Receive(0x8A, sequenceBack); Receive(0x8A, controlBack); Receive(0x8A, startupBack);
+            Receive(0x87, stack);
+            Program.Check(seqCurrent.Text == (30.0).ToString("0.0") && peak.Text == (30.0).ToString("0.0") &&
+                step.Text == (0.5).ToString("0.0") && vm.DCDCInputCurrent == (30.0).ToString("F1"),
+                "2mOhm readback and monitoring return to firmware units");
+
+            // 跨模式：2mΩ 下读回设备里存的线上 b=-3（显示 -3）；切到 1.5mΩ 后标定框被清空，
+            // 直接点写入被拒绝；重新读取后显示实际口径的 -4。
+            var readCalibration = (Button)window.FindName("btn_ReadCurrentCalibration");
+            var writeCalibration = (Button)window.FindName("btn_WriteCurrentCalibration");
+            var stored = new FCU_氢燃料电池控.Models.CurrentCalibration(1, -3);
+            byte[] storedFrame = ProtocolHandler.BuildRequestFrame(2, 0x8A,
+                new byte[] { 3, 2, 0 }.Concat(CurrentCalibrationProtocol.Write(2, stored)[7..15]).ToArray());
+            Ready(); readCalibration.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Call(window, "OnFrameReceived", storedFrame); Pump();
+            Program.Check(!calibration.IsBusy && kInput.Text == "1" && bInput.Text == "-3",
+                "2mOhm calibration readback shows the stored wire b as typed");
+            combo.SelectedIndex = 1; apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(ProtocolConstants.InputShunt == oneAndHalf && kInput.Text == "" && bInput.Text == "" &&
+                calStatus.Text.Contains("重新读取"), "shunt change clears calibration boxes that still hold the old-scale b");
+            Receive(0x8A, sequenceBack); Receive(0x8A, controlBack); Receive(0x8A, startupBack);
+            Ready(); before = serial.Sent.Count;
+            writeCalibration.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(serial.Sent.Count == before && !calibration.IsBusy && calStatus.Text.Contains("有限"),
+                "1.5mOhm calibration write is refused while the boxes are empty after a shunt change");
+            Ready(); readCalibration.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Call(window, "OnFrameReceived", storedFrame); Pump();
+            Program.Check(!calibration.IsBusy && kInput.Text == "1" && bInput.Text == "-4",
+                "1.5mOhm calibration reread shows the stored wire b=-3 as actual b=-4");
+
+            // 0x0303 跨模式：在途读取的结果属于旧口径。回读已到RX但尚未派发时切换规格，会话随切换复位，
+            // 排队中的旧回读不得回填已清空的输入框；2mΩ 下重读显示线上原值。
+            var feedbackStored = new FCU_氢燃料电池控.Models.CurrentCalibration(1, -3);
+            byte[] feedbackStoredFrame = ProtocolHandler.BuildRequestFrame(2, 0x8A,
+                new byte[] { 3, 3, 0 }.Concat(CurrentCalibrationProtocol.Write(2, feedbackStored, CurrentCalibrationDefinition.Feedback)[7..15]).ToArray());
+            var readFeedback = (Button)window.FindName("btn_ReadFeedbackCalibration");
+            var writeFeedback = (Button)window.FindName("btn_WriteFeedbackCalibration");
+            Ready(); readFeedback.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Call(window, "OnFrameReceived", feedbackStoredFrame); // 已到RX，尚未派发到界面
+            combo.SelectedIndex = 0; apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Program.Check(ProtocolConstants.InputShunt == two && !feedback.IsBusy && fitK.Text == "" && fitB.Text == "" &&
+                fitStatus.Text.Contains("重新读取"), "shunt switch resets an in-flight feedback calibration and drops its queued readback");
+            Receive(0x8A, sequenceBack); Receive(0x8A, controlBack); Receive(0x8A, startupBack);
+            Ready(); readFeedback.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Call(window, "OnFrameReceived", feedbackStoredFrame); Pump();
+            Program.Check(!feedback.IsBusy && fitK.Text == "1" && fitB.Text == "-3",
+                "2mOhm feedback calibration readback shows the stored wire b as typed");
+            combo.SelectedIndex = 1; apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(ProtocolConstants.InputShunt == oneAndHalf && fitK.Text == "" && fitB.Text == "" &&
+                fitStatus.Text.Contains("重新读取"), "shunt change clears 0x0303 calibration boxes that still hold the old-scale b");
+            Receive(0x8A, sequenceBack); Receive(0x8A, controlBack); Receive(0x8A, startupBack);
+            Ready(); before = serial.Sent.Count;
+            writeFeedback.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(serial.Sent.Count == before && !feedback.IsBusy && fitStatus.Text.Contains("有限"),
+                "1.5mOhm feedback calibration write is refused while the boxes are empty after a shunt change");
+            Ready(); readFeedback.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Call(window, "OnFrameReceived", feedbackStoredFrame); Pump();
+            Program.Check(!feedback.IsBusy && fitK.Text == "1" && fitB.Text == "-4",
+                "1.5mOhm feedback calibration reread shows the stored wire b=-3 as actual b=-4");
+            fitK.Text = "1"; fitB.Text = "0";
+
+            // 监控重置（断线、换目标）会清掉拉载状态记录：之后的切换弹窗不再带拉载说明。
+            Call(window, "ResetMonitoring");
+            Program.Check((byte)Get(window, "_lastLoadState")! == 0, "monitoring reset clears the recorded load state");
+            string? afterResetMessage = null;
+            Set(window, "_inputShuntConfirm", (Func<string, string, bool>)((_, text) => { afterResetMessage = text; return false; }));
+            combo.SelectedIndex = 0; apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Check(afterResetMessage != null && !afterResetMessage.Contains("拉载流程") &&
+                ProtocolConstants.InputShunt == oneAndHalf,
+                "shunt change confirm has no loading warning after monitoring reset");
+        }
+        finally
+        {
+            // 恢复到 2mΩ 的默认界面状态，供随后的可选呈现使用：标定框回到中性默认值，
+            // 文本框与监控读数恢复为本段开始时的值。
+            ProtocolConstants.TrySetInputShunt(ProtocolConstants.InputShuntMode.Shunt2mOhm);
+            Call(window, "RenderInputShuntMode");
+            kInput.Text = "1"; bInput.Text = "0";
+            fitK.Text = "1"; fitB.Text = "0";
+            peak.Text = savedPeak; step.Text = savedStep; seqCurrent.Text = savedSeqCurrent; seqTime.Text = savedSeqTime;
+            inputOffset.Text = savedOffset;
+            vm.DCDCInputCurrent = savedDcdcCurrent;
+            Set(window, "_currentInputCurrent", savedCurrent); Set(window, "_currentInputVoltage", savedVoltage);
+            while (powerValues.Count > savedPowerPoints) powerValues.RemoveAt(powerValues.Count - 1);
+            while (timeValues.Count > savedTimePoints) timeValues.RemoveAt(timeValues.Count - 1);
+            Set(window, "_inputShuntConfirm", null);
+            Set(window, "_isSerialOpen", false);
+            Set(window, "_parameterWrite", new ParameterWriteSession(f => (bool)Call(window, "SendFrame", f)!, () => true));
+            Set(window, "_ordinaryQueries", new OrdinaryQueryTracker());
+            serial.OnSend = null; serial.FailSend = false;
+        }
     }
 
     private static void CheckCalibrationCurrent(MainWindow window, MainViewModel vm)
@@ -893,6 +1382,27 @@ internal static class UiChecks
         Select("FCU参数配置"); ScrollTo((FrameworkElement)window.FindName("grp_PressureParameters"), true);
         Save(root, "压力整组与写入结果-离线验收.png");
         Select("BMS电池管理"); Save(root, "BMS缓存-离线验收.png");
+        Select("电流设置");
+        root.UpdateLayout();
+        // 仅选中 1.5mΩ 而未点「应用」：串口设置区的说明应提示尚未生效。
+        var shuntCombo = (ComboBox)window.FindName("cbx_InputShuntMode");
+        shuntCombo.SelectedIndex = 1; root.UpdateLayout();
+        Save(root, "输入采样电阻规格-未应用提醒-离线验收.png");
+        shuntCombo.SelectedIndex = 0; root.UpdateLayout();
+        Save(root, "输入采样电阻规格-离线验收.png");
+        // 仅呈现 1.5mΩ 时的界面状态：直接改运行值并刷新显示，不触发切换流程（清空、重读、保存）。
+        ProtocolConstants.TrySetInputShunt(ProtocolConstants.InputShuntMode.Shunt1p5mOhm);
+        Call(window, "RenderInputShuntMode");
+        byte[] shuntSample = new byte[26]; shuntSample[9] = 0x01; shuntSample[10] = 0x2C; // 线上 30.0A
+        Call(window, "OnFrameReceived", ProtocolHandler.BuildRequestFrame(2, 0x87, shuntSample));
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+        root.UpdateLayout();
+        Save(root, "输入采样电阻规格1.5mΩ-离线验收.png"); // 应显示实际 40.0A
+        Select("系统监控");
+        ScrollTo((FrameworkElement)window.FindName("tbk_StackDataStatus"), true);
+        Save(root, "系统监控数据状态1.5mΩ-离线验收.png"); // 口径提示为橙色，DCDC 输入电流显示实际 40.0A
+        ProtocolConstants.TrySetInputShunt(ProtocolConstants.InputShuntMode.Shunt2mOhm);
+        Call(window, "RenderInputShuntMode"); root.UpdateLayout();
         Select("电流设置");
         ((CurrentCalibrationSession)Get(window, "_currentCalibration")!).Reset();
         ((CurrentCalibrationSession)Get(window, "_feedbackCalibration")!).Reset();
