@@ -43,19 +43,19 @@ namespace FCU_氢燃料电池控
         private void UpdateDcdcCurrentOffsetAid()
         {
             tbk_DCDCInputCurrentAdjusted.Text =
-                ApplyCurrentOffsetDisplay(_viewModel!.DCDCInputCurrent, tbx_DCDCInputCurrentOffset.Text);
+                ApplyCurrentOffsetDisplay(_viewModel!.DCDCInputCurrent, tbx_DCDCInputCurrentOffset.Text, "F2");
             tbk_DCDCOutputCurrentAdjusted.Text =
-                ApplyCurrentOffsetDisplay(_viewModel!.DCDCOutputCurrent, tbx_DCDCOutputCurrentOffset.Text);
+                ApplyCurrentOffsetDisplay(_viewModel!.DCDCOutputCurrent, tbx_DCDCOutputCurrentOffset.Text, "F1");
         }
 
-        /// <summary>修正后 = 原始 + 偏差 (F1 显示, 与原始值口径一致)。原始不可解析 ("--"/断线) → 修正后同步 "--";
+        /// <summary>修正后 = 原始 + 偏差，小数位与原始值一致。原始不可解析 ("--"/断线) → 修正后同步 "--";
         /// 偏差输入为空或非法 → 按 0 处理 (原始值照常透出)。</summary>
-        private static string ApplyCurrentOffsetDisplay(string original, string offsetText)
+        private static string ApplyCurrentOffsetDisplay(string original, string offsetText, string format)
         {
             if (!TryParseDisplayNumber(original, out double originalValue))
                 return "--";
             double offset = TryParseDisplayNumber(offsetText, out double parsedOffset) ? parsedOffset : 0;
-            return (originalValue + offset).ToString("F1");
+            return (originalValue + offset).ToString(format);
         }
 
         private static bool TryParseDisplayNumber(string text, out double value) =>

@@ -3988,7 +3988,7 @@ namespace FCU_氢燃料电池控
             _viewModel.HydrogenValveState = data.HydrogenValveState == 1 ? "打开" : "关闭";
             _viewModel.DrainValveState = data.DrainValveState == 1 ? "打开" : "关闭";
             _viewModel.DCDCInputVoltage = (data.DCDCInputVoltage / 10.0).ToString("F1");
-            _viewModel.DCDCInputCurrent = (data.DCDCInputCurrent / 10.0).ToString("F1");
+            _viewModel.DCDCInputCurrent = (data.DCDCInputCurrent / 10.0).ToString("F2");
             _viewModel.DCDCOutputVoltage = (data.DCDCOutputVoltage / 10.0).ToString("F1");
             _viewModel.DCDCOutputCurrent = (data.DCDCOutputCurrent / 10.0).ToString("F1");
             _viewModel.FanSpeed = data.FanSpeed.ToString();
@@ -4395,7 +4395,7 @@ namespace FCU_氢燃料电池控
             {
                 tbk_LoadState.Text = data.GetLoadStateName();
                 tbk_LoadCurrentSequence.Text = data.CurrentSequence.ToString();
-                tbk_LoadCurrentCurrent.Text = (data.CurrentCurrent / 10.0).ToString("F1");
+                tbk_LoadCurrentCurrent.Text = (data.CurrentCurrent / 10.0).ToString("F2");
                 tbk_LoadTargetCurrent.Text = (data.TargetCurrent / 10.0).ToString("F1");
                 tbk_LoadCurrentVoltage.Text = (data.CurrentVoltage / 10.0).ToString("F1");
                 tbk_LoadCurrentPower.Text = (data.CurrentPower / 10.0).ToString("F1");

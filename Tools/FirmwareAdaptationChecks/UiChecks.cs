@@ -772,14 +772,14 @@ internal static class UiChecks
             // 上报：电堆信息（监控页、标定页读数、功率图共用）与拉载状态。
             byte[] stack = new byte[26]; stack[8] = 100; stack[9] = 0x01; stack[10] = 0x2C; stack[14] = 99;
             Receive(0x87, stack);
-            Program.Check(vm.DCDCInputCurrent == (40.0).ToString("F1") && vm.DCDCOutputCurrent == (9.9).ToString("F1") &&
+            Program.Check(vm.DCDCInputCurrent == (40.0).ToString("F2") && vm.DCDCOutputCurrent == (9.9).ToString("F1") &&
                 (double)Get(window, "_currentInputCurrent")! == 40.0 && (double)Get(window, "_currentInputVoltage")! == 10.0,
                 "1.5mOhm monitoring shows actual input current for display and the power chart");
             byte[] load = new byte[14];
             load[1] = 0x01; load[2] = 0x2C; load[3] = 0x01; load[4] = 0x7C; load[5] = 0x00; load[6] = 0x64;
             load[7] = 0x0B; load[8] = 0xB8; load[9] = 0x0B; load[10] = 0xB8; load[11] = 0x00; load[12] = 0x96; load[13] = 0x05;
             Receive(0xF2, load);
-            Program.Check(Text("tbk_LoadCurrentCurrent") == (40.0).ToString("F1") &&
+            Program.Check(Text("tbk_LoadCurrentCurrent") == (40.0).ToString("F2") &&
                 Text("tbk_LoadTargetCurrent") == (50.7).ToString("F1") &&
                 Text("tbk_LoadCurrentVoltage") == (10.0).ToString("F1") &&
                 Text("tbk_LoadCurrentPower") == (400.0).ToString("F1") &&
@@ -843,7 +843,7 @@ internal static class UiChecks
             Receive(0x8A, sequenceBack); Receive(0x8A, controlBack); Receive(0x8A, startupBack);
             Receive(0x87, stack);
             Program.Check(seqCurrent.Text == (30.0).ToString("0.0") && peak.Text == (30.0).ToString("0.0") &&
-                step.Text == (0.5).ToString("0.0") && vm.DCDCInputCurrent == (30.0).ToString("F1"),
+                step.Text == (0.5).ToString("0.0") && vm.DCDCInputCurrent == (30.0).ToString("F2"),
                 "2mOhm readback and monitoring return to firmware units");
 
             // 跨模式：2mΩ 下读回设备里存的线上 b=-3（显示 -3）；切到 1.5mΩ 后标定框被清空，
@@ -961,12 +961,12 @@ internal static class UiChecks
         Pump();
         Program.Check(display.Text == "--" && fitDisplay.Text == "--", "0302/0303 current unavailable before first report");
         Report(123);
-        Program.Check(display.Text == vm.DCDCInputCurrent && display.Text == (12.3).ToString("F1") &&
+        Program.Check(display.Text == vm.DCDCInputCurrent && display.Text == (12.3).ToString("F2") &&
             display.Text != vm.DCDCOutputCurrent && fitDisplay.Text == display.Text, "0302/0303 current uses real 0x87 input current scaled by 0.1A");
         Report(245);
-        Program.Check(display.Text == (24.5).ToString("F1") && fitDisplay.Text == display.Text, "0302/0303 current follows subsequent reports on the same tab");
+        Program.Check(display.Text == (24.5).ToString("F2") && fitDisplay.Text == display.Text, "0302/0303 current follows subsequent reports on the same tab");
         Report(0);
-        Program.Check(display.Text == (0.0).ToString("F1") && fitDisplay.Text == display.Text, "0302/0303 current shows a valid zero reading");
+        Program.Check(display.Text == (0.0).ToString("F2") && fitDisplay.Text == display.Text, "0302/0303 current shows a valid zero reading");
         Report(123);
         vm.IsConnected = false;
         Pump();
@@ -1285,11 +1285,11 @@ internal static class UiChecks
         stack[0] = 2; stack[1] = 0x0D; stack[2] = 0xA6; stack[4] = 69;
         stack[8] = 118; stack[10] = 19;
         Receive(0x87, stack);
-        Program.Check(vm.HighPressure == "3494" && vm.LowPressure == "69" && vm.DCDCInputCurrent == (1.9).ToString("F1"),
+        Program.Check(vm.HighPressure == "3494" && vm.LowPressure == "69" && vm.DCDCInputCurrent == (1.9).ToString("F2"),
             "valid telemetry retains firmware pressure and current scaling");
         Set(window, "_awaitingStackInfo", true);
         Receive(0x87, Array.Empty<byte>());
-        Program.Check(vm.HighPressure == "3494" && vm.DCDCInputCurrent == (1.9).ToString("F1") &&
+        Program.Check(vm.HighPressure == "3494" && vm.DCDCInputCurrent == (1.9).ToString("F2") &&
             (bool)Get(window, "_awaitingStackInfo")! && ((TextBlock)window.FindName("tbk_StackDataStatus")).Text.Contains("无效"),
             "malformed87 preserves last data and cannot acknowledge polling");
         byte[] damaged = ProtocolHandler.BuildRequestFrame(2, 0x87, stack); damaged[^1] ^= 1;
@@ -1300,7 +1300,7 @@ internal static class UiChecks
         Receive(0x87, new byte[26], 0);
         Program.Check(vm.HighPressure == "3494", "broadcast probe cannot overwrite configured target telemetry");
         Receive(0x87, new byte[26]);
-        Program.Check(vm.HighPressure == "0" && vm.DCDCInputCurrent == (0.0).ToString("F1"), "real zero telemetry remains valid");
+        Program.Check(vm.HighPressure == "0" && vm.DCDCInputCurrent == (0.0).ToString("F2"), "real zero telemetry remains valid");
         byte[] load = new byte[14]; load[2] = 19; load[3] = 1; load[4] = 0x7C; load[8] = 233;
         Receive(0xF2, load);
         Receive(0xF2, Array.Empty<byte>());
