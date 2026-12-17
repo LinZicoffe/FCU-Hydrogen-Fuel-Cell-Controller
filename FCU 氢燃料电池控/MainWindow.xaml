@@ -362,7 +362,7 @@
                                    TextWrapping="Wrap"
                                    Margin="0,0,0,8"/>
 
-                            <Grid Margin="0,0,0,4">
+                            <Grid Name="grd_InputShuntSelector" Margin="0,0,0,4" Visibility="Collapsed">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="90"/>
                                     <ColumnDefinition Width="*"/>
@@ -392,7 +392,7 @@
                             </Grid>
                             <!-- 常态文案与 MainWindow.InputShunt.cs 的 InputShuntHintNormal 相同（启动时即被覆盖，改动请两处同步）；
                                  选中了未应用的规格时由同文件改为橙色提醒 -->
-                            <TextBlock Name="tbk_InputShuntHint" Text="按电控板规格选择，切换需确认并保存到本机。1.5mΩ 时设定电流下发前 ×0.75，上报的输入电流和功率 ×4/3；切换后请重新读取整套电流参数。"
+                            <TextBlock Name="tbk_InputShuntHint" Visibility="Collapsed" Text="按电控板规格选择，切换需确认并保存到本机。1.5mΩ 时设定电流下发前 ×0.75，上报的输入电流和功率 ×4/3；切换后请重新读取整套电流参数。"
                                    FontSize="10"
                                    Foreground="#757575"
                                    TextWrapping="Wrap"
@@ -1351,14 +1351,14 @@
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10">
                         <StackPanel>
                             <!-- 输入采样电阻规格常驻提示：1.5mΩ 时由 MainWindow.InputShunt.cs 改为橙色 -->
-                            <Border Name="bd_InputShuntBanner" CornerRadius="4" Padding="10,6"
+                            <Border Name="bd_InputShuntBanner" Visibility="Collapsed" CornerRadius="4" Padding="10,6"
                                     Background="#F5F5F5" BorderBrush="#BDBDBD" BorderThickness="1"
                                     Margin="0,0,0,10">
                                 <TextBlock Name="tbk_InputShuntModeBanner" TextWrapping="Wrap" FontWeight="SemiBold"
                                            Foreground="#616161"
                                            Text="输入采样电阻 2mΩ：设定电流和上报值均不换算"/>
                             </Border>
-                            <GroupBox Name="grp_CurrentCalibration" Header="输入拉载标定（0x0302）" Style="{StaticResource ModernGroupBoxStyle}" Margin="0,0,0,15">
+                            <GroupBox Name="grp_CurrentCalibration" Header="输入拉载标定（0x0302）" Visibility="Collapsed" Style="{StaticResource ModernGroupBoxStyle}" Margin="0,0,0,15">
                                 <StackPanel>
                                     <TextBlock Text="输入拉载标定（0x0302）" FontSize="16" FontWeight="SemiBold" Foreground="#1976D2" Margin="4,0,4,8"/>
                                     <Border Background="#E3F2FD" CornerRadius="4" Padding="12,8" Margin="4,0,4,10">
@@ -1404,7 +1404,7 @@
                             </GroupBox>
 
                             <!-- 0x0303输入反馈电流标定：校正FCU上报的IN-A反馈电流；与上方0x0302设定标定互不影响，两组串行占用通道。 -->
-                            <GroupBox Name="grp_FeedbackCalibration" Header="输入反馈电流标定（0x0303）" Style="{StaticResource ModernGroupBoxStyle}" Margin="0,0,0,15">
+                            <GroupBox Name="grp_FeedbackCalibration" Header="输入反馈电流标定（0x0303）" Visibility="Collapsed" Style="{StaticResource ModernGroupBoxStyle}" Margin="0,0,0,15">
                                 <StackPanel>
                                     <TextBlock Text="输入反馈电流标定（0x0303）" FontSize="16" FontWeight="SemiBold" Foreground="#1976D2" Margin="4,0,4,8"/>
                                     <Border Background="#E3F2FD" CornerRadius="4" Padding="12,8" Margin="4,0,4,10">
@@ -1764,7 +1764,7 @@
                                     <TextBlock Name="tbk_StackDataStatus" Text="尚未收到当前设备的有效数据" TextWrapping="Wrap" Margin="4,0,4,8" Foreground="#666666"/>
                                     <!-- 输入采样电阻口径：监控页的 DCDC 输入电流按所选规格显示，文案与颜色由 MainWindow.InputShunt.cs 刷新 -->
                                     <TextBlock Name="tbk_MonitorInputShuntHint" Text="输入采样电阻 2mΩ：DCDC 输入电流按设备上报值显示，不换算" TextWrapping="Wrap" Margin="4,0,4,8" Foreground="#757575"
-                                               ToolTip="电控板输入采样电阻规格在左侧串口设置的「采样电阻」里选择并应用。DCDC 输入电流与钳表读数相差 25% 或 33% 时，先核对此项是否与电控板一致。"/>
+                                               ToolTip="本机按 1.5mΩ 输入采样电阻换算 DCDC 输入电流。与钳表读数相差约 25% 或 33% 时，先确认电控板采样电阻是否为 1.5mΩ。"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="1*"/>

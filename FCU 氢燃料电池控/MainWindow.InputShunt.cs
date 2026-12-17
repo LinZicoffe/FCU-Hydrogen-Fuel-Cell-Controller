@@ -16,12 +16,6 @@ namespace FCU_氢燃料电池控
     /// </summary>
     public partial class MainWindow
     {
-        /// <summary>
-        /// 切换采样电阻规格前的二次确认（标题、正文），返回 true 表示同意。
-        /// 离线回归经反射替换以避免阻塞对话框；为空时弹出 MessageBox。
-        /// </summary>
-        private Func<string, string, bool>? _inputShuntConfirm = null;
-
         /// <summary>串口设置区说明的常态文案；下拉框选中了尚未应用的规格时换成橙色提醒。</summary>
         private const string InputShuntHintNormal =
             "按电控板规格选择，切换需确认并保存到本机。1.5mΩ 时设定电流下发前 ×0.75，上报的输入电流和功率 ×4/3；切换后请重新读取整套电流参数。";
@@ -48,15 +42,11 @@ namespace FCU_氢燃料电池控
         }
 
         /// <summary>
-        /// 启动时读入上次保存的采样电阻规格，并显示到串口设置。读失败时退回 2mΩ。
+        /// 客户版固定 1.5mΩ，不读取本机上次保存的规格，避免旧的 2mΩ 配置把换算改回去。
         /// </summary>
         private void LoadInputShuntMode()
         {
-            if (!InputShuntSettings.LoadIntoProtocol(out string? error))
-            {
-                UpdateStatus(error ?? "输入采样电阻配置无效，已改用 2mΩ");
-            }
-
+            ProtocolConstants.TrySetInputShunt(ProtocolConstants.InputShuntMode.Shunt1p5mOhm);
             RenderInputShuntMode();
         }
 
@@ -131,83 +121,9 @@ namespace FCU_氢燃料电池控
 
         private void Btn_ApplyInputShuntMode_Click(object sender, RoutedEventArgs e)
         {
-            if (_blUpgradeMode || _upgradePrecheckMode || FirmwareUpgradeView.IsBusy)
-            {
-                // 升级期间普通发送被锁，切换后的自动重读发不出去，界面却会被清空。
-                RenderInputShuntMode();
-                const string upgrading = "固件升级操作进行中，暂不能切换输入采样电阻";
-                UpdateStatus(upgrading);
-                HC.Growl.Warning(upgrading);
-                return;
-            }
-
-            // 只解析、不生效：确认之前当前规格不能变。
-            ProtocolConstants.InputShuntMode? selected = SelectedInputShunt();
-            if (selected == null)
-            {
-                RenderInputShuntMode();
-                const string invalid = "采样电阻规格无效，请选择 2mΩ 或 1.5mΩ";
-                UpdateStatus(invalid);
-                HC.Growl.Warning(invalid);
-                return;
-            }
-
-            if (selected.Value == ProtocolConstants.InputShunt)
-            {
-                UpdateStatus($"输入采样电阻已是 {InputShuntScale.DisplayName}，未改变");
-                return;
-            }
-
-            string name = InputShuntScale.NameOf(selected.Value);
-            string effect = selected.Value == ProtocolConstants.InputShuntMode.Shunt1p5mOhm
-                ? "设定电流下发前乘 0.75，上报的输入电流和输入功率乘 4/3"
-                : "设定电流和上报值均不换算";
-            string message =
-                $"即将把输入采样电阻切换为 {name}：{effect}。\n\n" +
-                "请确认电控板输入采样电阻的规格，选错会使实际电流偏差 25%～33%。\n" +
-                "切换后会清空界面上的电流设定值（峰值电流、电流步长、时序电流、目标电流）、标定 k、b、监控页的输入偏差等旧口径读数，" +
-                (_isSerialOpen ? "并自动重新读取整套电流参数；标定 k、b 需另行读取。" : "连接设备后请先读取整套电流参数。") + "\n" +
-                "若设备已做过 0x0302 或 0x0303 标定：系数是按切换前的规格拟合的，切换后请重新标定。" +
-                (LoadInProgress ? "\n\n设备处于拉载流程中：切换只改变上位机的显示口径，设备实际拉载不变，监控数值将按新规格重新换算。" : "");
-            bool confirmed = _inputShuntConfirm != null
-                ? _inputShuntConfirm("切换输入采样电阻", message)
-                : MessageBox.Show(this, message, "切换输入采样电阻", MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
-            if (!confirmed)
-            {
-                RenderInputShuntMode();
-                UpdateStatus($"已取消切换，输入采样电阻仍为 {InputShuntScale.DisplayName}");
-                return;
-            }
-
-            ProtocolConstants.TrySetInputShunt(selected.Value);
-            // 旧口径的界面值随即清空，避免被原样回写。
-            ClearLoadCurrentInputsForShuntChange();
+            ProtocolConstants.TrySetInputShunt(ProtocolConstants.InputShuntMode.Shunt1p5mOhm);
             RenderInputShuntMode();
-
-            string status = $"输入采样电阻已切换为 {name}：{effect}";
-            try
-            {
-                InputShuntSettings.SaveCurrent();
-                status += "，并已保存到本机";
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-            {
-                status += "，但保存失败，下次启动会恢复上次成功保存的规格";
-                HC.Growl.Warning("采样电阻规格本次有效，但保存失败，下次启动会恢复上次成功保存的规格");
-            }
-
-            if (!_isSerialOpen)
-            {
-                status += "；连接设备后请先读取整套电流参数";
-            }
-
-            UpdateStatus(status);
-
-            if (_isSerialOpen)
-            {
-                btn_ReadLoadParams_Click(sender, e);
-            }
+            UpdateStatus("输入采样电阻固定为 1.5mΩ");
         }
 
         /// <summary>
